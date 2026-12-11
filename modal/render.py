@@ -1,6 +1,7 @@
 # Path: modal/render.py
 import modal
 import os
+import sys
 import subprocess
 import urllib.request
 from urllib.error import HTTPError
@@ -12,8 +13,17 @@ from fastapi import Request, HTTPException
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .apt_install("ffmpeg", "fontconfig", "curl")
+    .apt_install(
+        "ffmpeg",
+        "fontconfig",
+        "curl",
+        "chromium",
+        "fonts-liberation",
+        "fonts-dejavu-core",
+        "ca-certificates",
+    )
     .pip_install(
+        "playwright",
         "openai-whisper",
         "whisper-timestamped",
         "requests",
@@ -22,24 +32,17 @@ image = (
         "fonttools",
     )
     .run_commands(
+        "mkdir -p /opt/vox_assets",
+        "curl -L -o /opt/vox_assets/three.min.js 'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'",
+        "python3 -c \"import json, urllib.request; url='https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_0_countries.geojson'; data=json.load(urllib.request.urlopen(url, timeout=60)); rnd=lambda c: [round(c[0],2), round(c[1],2)] if isinstance(c[0], (int,float)) else [rnd(x) for x in c]; out=[{'n':f['properties'].get('ADMIN',''),'i':f['properties'].get('ISO_A3',''),'t':f['geometry']['type'],'c':rnd(f['geometry']['coordinates'])} for f in data['features'] if f.get('geometry')]; open('/opt/vox_assets/world_data.js','w').write('window.WORLD_GEO='+json.dumps(out,separators=(',',':'))+';')\"",
+    )
+    .add_local_file("templates/vox_dynamic_template.html", "/opt/vox_assets/vox_dynamic_template.html")
+    .add_local_file("modal/vox_engine.py", "/opt/vox_assets/vox_engine.py")
+    .run_commands(
         "mkdir -p /usr/share/fonts/truetype/montserrat",
         "curl -L -o /usr/share/fonts/truetype/montserrat/Montserrat-Bold.ttf 'https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-Bold.ttf'",
     )
     .run_commands(
-        # Per-niche display fonts (see CAPTION_STYLES in lib/constants.ts).
-        # Google Fonts ships all four of these as variable fonts only — there
-        # is no flat "-Bold.ttf" to curl the way Montserrat above works — so
-        # each is downloaded as its variable source and then cut down to one
-        # static instance with fonttools. Verified by hand that this produces
-        # correctly name-tabled, correctly weighted static faces that
-        # fontconfig indexes cleanly:
-        #   SpaceGrotesk-Bold.ttf              -> family "Space Grotesk", style "Bold"
-        #   Cinzel-Black.ttf                   -> family "Cinzel Black"      (weight folds into the name)
-        #   BigShouldersStencilDisplay-Bold.ttf-> family "Big Shoulders Stencil Display", style "Bold"
-        #   Fraunces-Black.ttf                 -> family "Fraunces 72pt Black" (weight+opsz fold into the name)
-        # The exact family strings above MUST match CAPTION_STYLES.fontFamily
-        # in lib/constants.ts, or libass will silently fail to match and fall
-        # back to whatever fontconfig's default happens to be.
         "mkdir -p /tmp/fontbuild /usr/share/fonts/truetype/custom",
         "curl -L -o /tmp/fontbuild/SpaceGrotesk.ttf 'https://raw.githubusercontent.com/google/fonts/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf'",
         "curl -L -o /tmp/fontbuild/Cinzel.ttf 'https://raw.githubusercontent.com/google/fonts/main/ofl/cinzel/Cinzel%5Bwght%5D.ttf'",
@@ -59,24 +62,34 @@ app = modal.App("slideshow-render", image=image)
 
 FPS = 30
 
-# Used when a job doesn't pass caption_style at all (older enqueued jobs,
-# manual test calls, etc.) — the same look the pipeline always had.
+# Default matches ai-history-shorts exact caption spec:
+# 2-word mustard yellow #F4C430, black stroke #111111 width 6, Montserrat size 76, ~80% down.
 DEFAULT_CAPTION_STYLE = {
     "fontFamily": "Montserrat",
-    "textColor": "#FFFFFF",
-    "strokeColor": "#000000",
+    "textColor": "#F4C430",
+    "strokeColor": "#111111",
+    "fontSize": 76,
+    "marginV": 320,
+    "outlineWidth": 6,
+    "wordsPerCard": 2,
+    "revealMode": "whole_card",
+    "caseMode": "sentence",
 }
 
 
 def get_render_config() -> dict:
     """Return shorts render settings: portrait 1080×1920."""
     return {
-        'play_res_x': 1080, 'play_res_y': 1920,
-        'font_size': 88,
-        'margin_l': 100, 'margin_r': 100, 'margin_v': 800,
-        'alignment': 2,
-        'scale': '1080:1920', 'size': '1080x1920',
-        'cloudinary_folder': 'ai-slideshow/rendered',
+        "play_res_x": 1080,
+        "play_res_y": 1920,
+        "font_size": 76,
+        "margin_l": 90,
+        "margin_r": 90,
+        "margin_v": 320,  # ~80% down on 1920px height (top ≈ 1490)
+        "alignment": 2,
+        "scale": "1080:1920",
+        "size": "1080x1920",
+        "cloudinary_folder": "ai-slideshow/rendered",
     }
 
 
@@ -93,32 +106,37 @@ def format_ass_time(seconds: float) -> str:
 
 
 def hex_to_ass_color(hex_color: str, alpha: str = "00") -> str:
-    """Convert a '#RRGGBB' web color to ASS/SSA's '&HAABBGGRR' format.
-    ASS stores color channels in reverse (BGR) order, and alpha is inverted —
-    00 is fully opaque, FF is fully transparent."""
-    h = (hex_color or "#FFFFFF").lstrip("#")
+    h = (hex_color or "#F4C430").lstrip("#")
     if len(h) != 6:
-        h = "FFFFFF"
+        h = "F4C430"
     r, g, b = h[0:2], h[2:4], h[4:6]
     return f"&H{alpha}{b}{g}{r}".upper()
 
 
 def get_audio_duration(path: str) -> float:
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", path],
-        capture_output=True, text=True, check=True, timeout=30,
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
     )
     return float(result.stdout.strip())
 
 
 def align_narration(audio_path: str) -> list:
     import whisper_timestamped as whisper
+
     model = whisper.load_model("small")
-    # Do NOT pass initial_prompt — feeding the full narration text causes Whisper
-    # to hallucinate temporally compressed timestamps (it "knows" what's coming
-    # and rushes through alignment), which is the primary cause of degenerate
-    # one-shot-consuming-80%-of-runtime failures.
     results = whisper.transcribe(model, audio_path, language="en")
 
     words = []
@@ -128,152 +146,128 @@ def align_narration(audio_path: str) -> list:
     return words
 
 
-def slice_words_by_shot(words: list, shots: list, total_duration: float) -> list:
-    boundaries = []
+def align_caption_words_to_whisper(
+    whisper_words: list,
+    shots: list,
+    shot_boundaries: Optional[list],
+    total_duration: float,
+) -> list:
+    """
+    Map exact author-written `caption_text` tokens onto Whisper word timestamps
+    so captions always have 100% accurate historical spellings (names, dates, places)
+    while staying millisecond-locked to the spoken audio.
+    """
     target_words = []
     for s_idx, shot in enumerate(shots):
-        # Pad punctuation so str.split() produces distinct tokens matching Whisper output
-        text_to_split = shot["spoken_text"].replace("—", "— ").replace("–", "– ").replace("-", "- ").replace("/", "/ ")
-        for w_text in text_to_split.split():
+        cap_tokens = shot.get("caption_text", "").strip().split()
+        spoken_tokens = shot.get("spoken_text", "").strip().split()
+        # Use caption_text tokens for display; align using spoken_text clean strings when lengths match
+        for w_idx_in_shot, c_tok in enumerate(cap_tokens):
+            match_tok = spoken_tokens[w_idx_in_shot] if w_idx_in_shot < len(spoken_tokens) else c_tok
             target_words.append({
-                "text": w_text,
-                "clean": re.sub(r'[^a-z0-9]', '', w_text.lower()),
-                "shot_idx": s_idx
+                "text": c_tok,
+                "clean": re.sub(r"[^a-z0-9]", "", match_tok.lower()),
+                "shot_idx": s_idx,
             })
 
-    def last_matched_end(before_idx):
-        for j in range(before_idx - 1, -1, -1):
-            if "end" in target_words[j]:
-                return target_words[j]["end"]
-        return 0.0
+    if not target_words:
+        return []
 
-    RESYNC_WINDOW = 24
-    # 5.0s per word — relaxed from 1.0 to accommodate F5-TTS voice-cloned audio
-    # which has non-standard prosody and multi-second inter-chunk silences. The tighter
-    # values were rejecting valid matches and leaving large unmatched spans that
-    # the interpolator then distributed catastrophically.
-    MAX_GAP_PER_WORD = 5.0
-    MIN_GAP = -0.05
-
-    def is_match(target, candidate, allow_short=True):
+    def is_match(target: str, candidate: str, allow_short: bool = True) -> bool:
         if not target or not candidate:
             return False
         if target == candidate:
-            if not allow_short and len(target) < 4:
-                return False
-            return True
+            return allow_short or len(target) >= 4
         if len(target) >= 4 and len(candidate) >= 4:
             return target in candidate or candidate in target
-        # NUMBER OVERRIDE: Match "$10B" (target "10b") to Whisper's "10"
-        num_t = re.sub(r'[^0-9]', '', target)
-        num_c = re.sub(r'[^0-9]', '', candidate)
-        if num_t and num_c and num_t == num_c:
-            return True
-        return False
+        num_t = re.sub(r"[^0-9]", "", target)
+        num_c = re.sub(r"[^0-9]", "", candidate)
+        return bool(num_t and num_c and num_t == num_c)
 
-    w_idx = 0
-    t_idx = 0
-    while t_idx < len(target_words) and w_idx < len(words):
-        t_clean = target_words[t_idx]["clean"]
-        w_clean = re.sub(r'[^a-z0-9]', '', words[w_idx]["text"].lower())
-        
-        MAX_GAP_ABSOLUTE = 6.0
+    if whisper_words:
+        w_idx = 0
+        t_idx = 0
+        RESYNC_WINDOW = 20
+        while t_idx < len(target_words) and w_idx < len(whisper_words):
+            t_clean = target_words[t_idx]["clean"]
+            w_clean = re.sub(r"[^a-z0-9]", "", whisper_words[w_idx]["text"].lower())
 
-        candidate = w_idx if is_match(t_clean, w_clean) else None
+            candidate = w_idx if is_match(t_clean, w_clean) else None
+            if candidate is None:
+                for look in range(1, RESYNC_WINDOW):
+                    if w_idx + look < len(whisper_words):
+                        cand_clean = re.sub(r"[^a-z0-9]", "", whisper_words[w_idx + look]["text"].lower())
+                        if is_match(t_clean, cand_clean, allow_short=False):
+                            candidate = w_idx + look
+                            break
 
-        if candidate is None:
-            for look in range(1, RESYNC_WINDOW):
-                if w_idx + look < len(words):
-                    cand_clean = re.sub(r'[^a-z0-9]', '', words[w_idx + look]["text"].lower())
-                    # require a distinctive (len>=4) word to justify jumping the
-                    # cursor forward — short/common words recur too often and were
-                    # locking onto the wrong occurrence far downstream
-                    if is_match(t_clean, cand_clean, allow_short=False):
-                        candidate = w_idx + look
+            if candidate is not None:
+                w = whisper_words[candidate]
+                prev_end = 0.0
+                for j in range(t_idx - 1, -1, -1):
+                    if "end" in target_words[j]:
+                        prev_end = target_words[j]["end"]
                         break
+                if w["start"] >= prev_end - 0.05 and (w["start"] - prev_end) <= 6.0:
+                    target_words[t_idx]["start"] = w["start"]
+                    target_words[t_idx]["end"] = w["end"]
+                    w_idx = candidate + 1
+            t_idx += 1
 
-        if candidate is not None:
-            w = words[candidate]
-            prev_end = last_matched_end(t_idx)
-            n_since = max(candidate - w_idx, 0) + 1
-            gap = w["start"] - prev_end
-            gap_ceiling = min(MAX_GAP_PER_WORD * n_since, MAX_GAP_ABSOLUTE)
-            if MIN_GAP <= gap <= gap_ceiling:
-                target_words[t_idx]["start"] = w["start"]
-                target_words[t_idx]["end"] = w["end"]
-                w_idx = candidate + 1
+    # Interpolate any unmatched words cleanly inside their known shot boundary (or total_duration)
+    if shot_boundaries and len(shot_boundaries) == len(shots):
+        for s_idx in range(len(shots)):
+            s_start, s_end = shot_boundaries[s_idx][0], shot_boundaries[s_idx][1]
+            s_words = [tw for tw in target_words if tw["shot_idx"] == s_idx]
+            if not s_words:
+                continue
+            for idx, tw in enumerate(s_words):
+                if "start" not in tw:
+                    prev_t = s_start
+                    for k in range(idx - 1, -1, -1):
+                        if "end" in s_words[k]:
+                            prev_t = s_words[k]["end"]
+                            break
+                    next_t = s_end
+                    next_i = len(s_words)
+                    for k in range(idx + 1, len(s_words)):
+                        if "start" in s_words[k]:
+                            next_t = s_words[k]["start"]
+                            next_i = k
+                            break
+                    span = max(0.08, next_t - prev_t)
+                    count = next_i - idx
+                    step = span / count
+                    tw["start"] = prev_t
+                    tw["end"] = min(s_end, prev_t + step)
+    else:
+        for i in range(len(target_words)):
+            if "start" not in target_words[i]:
+                prev_t = 0.0
+                for j in range(i - 1, -1, -1):
+                    if "end" in target_words[j]:
+                        prev_t = target_words[j]["end"]
+                        break
+                next_t = total_duration
+                next_i = len(target_words)
+                for j in range(i + 1, len(target_words)):
+                    if "start" in target_words[j]:
+                        next_t = target_words[j]["start"]
+                        next_i = j
+                        break
+                step = max(0.08, next_t - prev_t) / (next_i - i)
+                target_words[i]["start"] = prev_t
+                target_words[i]["end"] = prev_t + step
 
-        t_idx += 1
-
-    # Fill in the blanks for missed words
-    for i in range(len(target_words)):
-        if "start" not in target_words[i]:
-            prev_t = last_matched_end(i)
-
-            next_t = total_duration
-            next_idx = len(target_words)
-            for j in range(i+1, len(target_words)):
-                if "start" in target_words[j]:
-                    next_t = target_words[j]["start"]
-                    next_idx = j
-                    break
-
-            missing_count = next_idx - i
-            duration = max(0.1, next_t - prev_t)
-            chunk = duration / (missing_count + 1)
-
-            for k in range(missing_count):
-                target_words[i+k]["start"] = prev_t + chunk * (k + 1) - (chunk * 0.8)
-                target_words[i+k]["end"] = prev_t + chunk * (k + 1)
-
-    for s_idx in range(len(shots)):
-        shot_words = [tw for tw in target_words if tw["shot_idx"] == s_idx]
-        if not shot_words:
-            start_t = boundaries[-1][1] if boundaries else 0.0
-            end_t = start_t + 1.0
-        else:
-            start_t = shot_words[0]["start"]
-            end_t = shot_words[-1]["end"]
-
-        boundaries.append([start_t, end_t, shot_words])
-
-    # A single bad anchor can inflate one shot's duration far past what its
-    # word count justifies. Unlike the global 60% kill-switch below, this
-    # catches localized drift on individual shots and swaps in a proportional
-    # estimate for just that shot — everything else stays untouched.
-    word_counts = [max(len(shot["spoken_text"].split()), 1) for shot in shots]
-    total_words = sum(word_counts)
-    cum_words = 0
-    for s_idx, b in enumerate(boundaries):
-        expected_dur = total_duration * (word_counts[s_idx] / total_words)
-        actual_dur = b[1] - b[0]
-        if actual_dur > max(expected_dur * 3, expected_dur + 5.0):
-            prop_start = total_duration * (cum_words / total_words)
-            print(f"[align] shot {s_idx}: {actual_dur:.1f}s vs expected {expected_dur:.1f}s — using proportional estimate")
-            b[0] = prop_start
-            b[1] = prop_start + expected_dur
-        cum_words += word_counts[s_idx]
-
-    for i in range(len(boundaries) - 1):
-        boundaries[i][1] = boundaries[i+1][0]
-
-    if boundaries:
-        # End exactly at the audio duration (no +10.0 overshoot — that was
-        # inflating the last shot by 10s and causing it to breach the 60%
-        # degenerate-alignment kill-switch even on healthy renders).
-        boundaries[-1][1] = max(total_duration, boundaries[-1][0] + 1.0)
-
-    return boundaries
+    return target_words
 
 
 def proportional_split(shots: list, total_duration: float) -> list:
-    """Fallback: distribute total_duration proportionally by word-count per shot.
-    Used when Whisper alignment is degenerate so the render still succeeds."""
     word_counts = [max(len(shot["spoken_text"].split()), 1) for shot in shots]
     total_words = sum(word_counts)
     boundaries = []
     cursor = 0.0
-    for i, count in enumerate(word_counts):
+    for count in word_counts:
         frac = count / total_words
         end = cursor + total_duration * frac
         boundaries.append([cursor, end, []])
@@ -282,32 +276,36 @@ def proportional_split(shots: list, total_duration: float) -> list:
         boundaries[-1][1] = total_duration
     return boundaries
 
-def build_continuous_ass(
+
+def build_two_word_ass(
+    timed_words: list,
     shot_boundaries: list,
     shots: list,
     caption_style: Optional[Dict[str, Any]],
     play_res_x: int = 1080,
     play_res_y: int = 1920,
-    font_size: int = 88,
-    margin_v: int = 800,
-    alignment: int = 2,
 ) -> str:
     style = {**DEFAULT_CAPTION_STYLE, **(caption_style or {})}
 
-    # Safeguard: text must never be black or empty. Default to #FFFFFF
-    text_color = style.get("textColor", "#FFFFFF")
+    text_color = style.get("textColor", "#F4C430")
     if not text_color or text_color.lower() in ("#000000", "#000", "black"):
-        text_color = "#FFFFFF"
+        text_color = "#F4C430"
     primary_colour = hex_to_ass_color(text_color, alpha="00")
 
-    stroke_color = style.get("strokeColor", "#000000")
+    stroke_color = style.get("strokeColor", "#111111")
     if not stroke_color or stroke_color.lower() in ("#ffffff", "#fff", "white"):
-        stroke_color = "#000000"
+        stroke_color = "#111111"
     outline_colour = hex_to_ass_color(stroke_color, alpha="00")
 
     font_family = style.get("fontFamily") or "Montserrat"
+    font_size = int(style.get("fontSize") or 76)
+    margin_v = int(style.get("marginV") or 320)
+    outline_w = int(style.get("outlineWidth") or 6)
+    words_per_card = int(style.get("wordsPerCard") or 2)
+    reveal_mode = style.get("revealMode") or "whole_card"
+    case_mode = style.get("caseMode") or "sentence"
 
-    ass_content = [
+    ass_lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
         f"PlayResX: {play_res_x}",
@@ -316,70 +314,121 @@ def build_continuous_ass(
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        # BorderStyle 1: Outline + Drop Shadow.
-        # Outline 6px solid black gives high contrast over any background.
-        # Shadow 2px with &H80000000 provides depth.
-        # Alignment 2 is Bottom-Center with margin_v=800 placing subtitles at the optimal eye level.
-        f"Style: Default,{font_family},{font_size},{primary_colour},&H000000FF,{outline_colour},&H80000000,-1,0,0,0,100,100,0,0,1,6,2,{alignment},100,100,{margin_v},1",
+        f"Style: Default,{font_family},{font_size},{primary_colour},&H000000FF,{outline_colour},&H80000000,-1,0,0,0,100,100,0,0,1,{outline_w},2,2,90,90,{margin_v},1",
         "",
         "[Events]",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
 
-    for i, (start_time, end_time, _words_data) in enumerate(shot_boundaries):
-        if i >= len(shots):
-            break
-        
-        caption = shots[i].get("caption_text", "").strip().upper()
-        if not caption:
-            continue
+    if reveal_mode == "whole_card" and timed_words:
+        # Group words into whole-card 2-word chunks (never split mid-card off-center)
+        cards = []
+        i = 0
+        while i < len(timed_words):
+            chunk = timed_words[i : i + words_per_card]
+            start_t = float(chunk[0]["start"])
+            end_t = float(chunk[-1]["end"])
+            # First caption appears immediately on second 0 (~0.05s)
+            if i == 0:
+                start_t = min(start_t, 0.05)
+            # Extend slightly until the next card begins so cards don't flicker
+            if i + words_per_card < len(timed_words):
+                next_start = float(timed_words[i + words_per_card]["start"])
+                end_t = max(end_t, min(next_start, end_t + 0.18))
+            text = " ".join(w["text"] for w in chunk)
+            if case_mode == "upper":
+                text = text.upper()
+            cards.append((start_t, max(start_t + 0.12, end_t), text))
+            i += words_per_card
 
-        # Wrap words cleanly: 2-4 words per line without orphaned 1-word lines
-        words = caption.split()
-        if len(words) <= 3:
-            wrapped = " ".join(words)
-        elif len(words) == 4:
-            wrapped = f"{words[0]} {words[1]}\\N{words[2]} {words[3]}"
-        elif len(words) == 5:
-            wrapped = f"{words[0]} {words[1]} {words[2]}\\N{words[3]} {words[4]}"
-        elif len(words) == 6:
-            wrapped = f"{words[0]} {words[1]} {words[2]}\\N{words[3]} {words[4]} {words[5]}"
-        else:
-            chunks = []
-            for k in range(0, len(words), 3):
-                chunks.append(" ".join(words[k:k+3]))
-            if len(chunks) > 1 and len(chunks[-1].split()) == 1:
-                prev = chunks[-2].split()
-                if len(prev) >= 2:
-                    chunks[-2] = " ".join(prev[:-1])
-                    chunks[-1] = f"{prev[-1]} {chunks[-1]}"
-            wrapped = "\\N".join(chunks)
+        for idx, (st, en, txt) in enumerate(cards):
+            if idx + 1 < len(cards) and en > cards[idx + 1][0]:
+                en = max(st + 0.08, cards[idx + 1][0])
+            ass_lines.append(f"Dialogue: 0,{format_ass_time(st)},{format_ass_time(en)},Default,,0,0,0,,{txt}")
+    else:
+        for i, (start_time, end_time, _) in enumerate(shot_boundaries):
+            if i >= len(shots):
+                break
+            caption = shots[i].get("caption_text", "").strip()
+            if case_mode == "upper":
+                caption = caption.upper()
+            if not caption:
+                continue
+            ass_lines.append(
+                f"Dialogue: 0,{format_ass_time(start_time)},{format_ass_time(end_time)},Default,,0,0,0,,{caption}"
+            )
 
-        ass_start = format_ass_time(start_time)
-        ass_end = format_ass_time(end_time)
-        ass_content.append(f"Dialogue: 0,{ass_start},{ass_end},Default,,0,0,0,,{wrapped}")
+    return "\n".join(ass_lines)
 
-    return "\n".join(ass_content)
+
+def build_camera_filter(move: str, frames: int, size: str = "1080x1920") -> str:
+    """
+    Build dynamic 30fps zoompan filter for each 1.5-3s painted frame so
+    no shot ever feels static or frozen.
+    Input image is pre-scaled to 1350x2400 (1.25x headroom) for smooth panning/zooming.
+    """
+    n = max(frames - 1, 1)
+    w_out, h_out = size.split("x")
+    base = f"scale=1350:2400:force_original_aspect_ratio=increase,crop=1350:2400"
+
+    if move == "pull_out":
+        z_expr = f"1.14-0.14*on/{n}"
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif move == "pan_left":
+        z_expr = "1.12"
+        x_expr = f"(iw-iw/zoom)*(1-on/{n})"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif move == "pan_right":
+        z_expr = "1.12"
+        x_expr = f"(iw-iw/zoom)*(on/{n})"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif move == "tilt_up":
+        z_expr = "1.12"
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = f"(ih-ih/zoom)*(1-on/{n})"
+    elif move == "drift":
+        z_expr = f"1.04+0.08*on/{n}"
+        x_expr = f"(iw-iw/zoom)*(0.25+0.5*on/{n})"
+        y_expr = f"(ih-ih/zoom)*(0.45+0.1*on/{n})"
+    else:  # push_in (default)
+        z_expr = f"1.0+0.14*on/{n}"
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = "ih/2-(ih/zoom/2)"
+
+    return (
+        f"{base},"
+        f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={frames}:s={w_out}x{h_out}:fps={FPS}"
+    )
+
 
 @app.function(cpu=8.0, timeout=1800, secrets=[modal.Secret.from_name("cloudinary")])
-def render_video(job_id: str, account_id: str, shots: list, audio_url: str, music_url: str, callback_url: str, visual_world: Optional[str] = None, caption_style: Optional[Dict[str, Any]] = None, shot_audio_urls: Optional[List[str]] = None, payload_creds: Optional[Dict[str, Any]] = None):
+def render_video(
+    job_id: str,
+    account_id: str,
+    shots: list,
+    audio_url: str,
+    music_url: str,
+    callback_url: str,
+    visual_world: Optional[str] = None,
+    caption_style: Optional[Dict[str, Any]] = None,
+    shot_audio_urls: Optional[List[str]] = None,
+    payload_creds: Optional[Dict[str, Any]] = None,
+    tempo: float = 1.08,
+):
     import cloudinary.uploader
     import requests
 
     cfg = get_render_config()
     work_dir = f"/tmp/{job_id}"
     os.makedirs(work_dir, exist_ok=True)
-    print(f"[{job_id}] Starting render — account={account_id}, visual_world={visual_world or 'default'}, shots={len(shots)}")
+    print(f"[{job_id}] Starting render — account={account_id}, visual_world={visual_world or 'default'}, shots={len(shots)}, tempo={tempo}")
 
     def send_failure_callback(error_msg: str):
         if not callback_url:
             return
         try:
-            requests.post(
-                callback_url,
-                json={"jobId": job_id, "error": error_msg},
-                timeout=15
-            )
+            requests.post(callback_url, json={"jobId": job_id, "error": error_msg}, timeout=15)
         except Exception as cb_err:
             print(f"[{job_id}] CRITICAL: Could not send failure callback: {cb_err}")
 
@@ -400,135 +449,115 @@ def render_video(job_id: str, account_id: str, shots: list, audio_url: str, musi
             tasks.append(executor.submit(download_asset, music_url, bg_music_path))
 
             if shot_audio_urls and len(shot_audio_urls) == len(shots):
-                shot_audio_paths = [f"{work_dir}/shot_audio_{i}.mp3" for i in range(len(shots))]
+                shot_audio_paths = [f"{work_dir}/shot_audio_{i}.wav" for i in range(len(shots))]
                 for i, url in enumerate(shot_audio_urls):
                     tasks.append(executor.submit(download_asset, url, shot_audio_paths[i]))
             else:
-                master_audio_raw = f"{work_dir}/narration_raw.mp3"
+                master_audio_raw = f"{work_dir}/narration_raw.wav"
                 tasks.append(executor.submit(download_asset, audio_url, master_audio_raw))
 
             for task in tasks:
                 task.result()
 
+        safe_tempo = max(0.85, min(float(tempo or 1.08), 1.30))
+
         if shot_audio_urls and len(shot_audio_urls) == len(shots):
-            # ── Per-shot TTS path: exact timing by construction, no Whisper ──
-            print(f"[{job_id}] Using per-shot TTS — {len(shot_audio_urls)} shot audio files")
+            print(f"[{job_id}] Pacing {len(shot_audio_urls)} per-shot WAVs at {safe_tempo}x...")
+            paced_paths = []
+            shot_durations = []
+            for i, raw_p in enumerate(shot_audio_paths):
+                paced_p = f"{work_dir}/shot_paced_{i}.wav"
+                # Trim long F5-TTS dead air (>0.18s) and pace at 1.08x (~160 WPM)
+                af = (
+                    f"silenceremove=start_periods=1:start_silence=0.04:start_threshold=-38dB,"
+                    f"areverse,silenceremove=start_periods=1:start_silence=0.14:start_threshold=-38dB,areverse,"
+                    f"atempo={safe_tempo},highpass=f=75"
+                )
+                subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-i", raw_p, "-af", af, "-ar", "44100", "-ac", "1", paced_p],
+                    check=True, capture_output=True, timeout=60,
+                )
+                dur = max(0.6, get_audio_duration(paced_p))
+                shot_durations.append(dur)
+                paced_paths.append(paced_p)
 
-            # Get duration of each shot's audio
-            shot_durations = [get_audio_duration(p) for p in shot_audio_paths]
-            for i, dur in enumerate(shot_durations):
-                print(f"[{job_id}] Shot {i} audio duration: {dur:.2f}s")
-
-            # Build shot_boundaries directly from known durations
             cursor = 0.0
             shot_boundaries = []
-            for i, dur in enumerate(shot_durations):
+            for dur in shot_durations:
                 shot_boundaries.append([cursor, cursor + dur, []])
                 cursor += dur
 
-            # Concatenate all per-shot audios into the master narration track
             concat_list = f"{work_dir}/narration_concat.txt"
             with open(concat_list, "w") as f:
-                for p in shot_audio_paths:
+                for p in paced_paths:
                     f.write(f"file '{p}'\n")
 
             master_audio = f"{work_dir}/narration_trimmed.mp3"
-            subprocess.run([
-                "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
-                "-c:a", "libmp3lame", "-b:a", "128k", master_audio
-            ], check=True, capture_output=True, timeout=120)
-        else:
-            # ── Legacy path: monolithic audio + Whisper alignment ──
-            print(f"[{job_id}] Using legacy monolithic audio + Whisper alignment")
-
-            master_audio_raw = f"{work_dir}/narration_raw.mp3"
-            master_audio = f"{work_dir}/narration_trimmed.mp3"
-            subprocess.run([
-                "ffmpeg", "-y", "-i", master_audio_raw,
-                "-c:a", "libmp3lame", "-b:a", "128k", master_audio
-            ], check=True, capture_output=True, timeout=120)
-
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
+                    "-c:a", "libmp3lame", "-b:a", "192k", master_audio,
+                ],
+                check=True, capture_output=True, timeout=120,
+            )
             actual_duration = get_audio_duration(master_audio)
-            words = align_narration(master_audio)
+            whisper_words = align_narration(master_audio)
+        else:
+            master_audio_raw = f"{work_dir}/narration_raw.wav"
+            master_audio = f"{work_dir}/narration_trimmed.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", master_audio_raw,
+                    "-af", f"atempo={safe_tempo},highpass=f=75",
+                    "-c:a", "libmp3lame", "-b:a", "192k", master_audio,
+                ],
+                check=True, capture_output=True, timeout=120,
+            )
+            actual_duration = get_audio_duration(master_audio)
+            whisper_words = align_narration(master_audio)
+            shot_boundaries = proportional_split(shots, actual_duration)
 
-            if not words:
-                print(f"[{job_id}] WARNING: Whisper returned no words — falling back to proportional split.")
-                shot_boundaries = proportional_split(shots, actual_duration)
-            else:
-                coverage = words[-1]["end"] / actual_duration
-                if coverage < 0.6:
-                    print(
-                        f"[{job_id}] WARNING: Whisper only transcribed {words[-1]['end']:.1f}s of a "
-                        f"{actual_duration:.1f}s narration ({coverage:.0%} coverage) — "
-                        f"falling back to proportional split instead of aborting."
-                    )
-                    shot_boundaries = proportional_split(shots, actual_duration)
-                else:
-                    shot_boundaries = slice_words_by_shot(words, shots, actual_duration)
+        # Hard-stop within ~0.45s of final spoken word
+        total_video_duration = actual_duration + 0.45
+        if shot_boundaries:
+            shot_boundaries[-1][1] = max(shot_boundaries[-1][1], total_video_duration)
 
-                    # Degenerate alignment guard — fall back to proportional split
-                    durations = [max(end - start, 0) for start, end, _ in shot_boundaries]
-                    total_dur = sum(durations)
-                    if total_dur > 0 and max(durations) / total_dur > 0.6:
-                        worst = max(durations) / total_dur
-                        print(
-                            f"[{job_id}] WARNING: Degenerate shot alignment — one shot consumed "
-                            f"{worst:.0%} of runtime. Falling back to word-count proportional split."
-                        )
-                        shot_boundaries = proportional_split(shots, actual_duration)
+        timed_words = align_caption_words_to_whisper(whisper_words, shots, shot_boundaries, actual_duration)
 
         ass_path = f"{work_dir}/captions.ass"
         with open(ass_path, "w") as f:
-            f.write(build_continuous_ass(
-                shot_boundaries, shots, caption_style,
-                play_res_x=cfg['play_res_x'],
-                play_res_y=cfg['play_res_y'],
-                font_size=cfg['font_size'],
-                margin_v=cfg['margin_v'],
-                alignment=cfg.get('alignment', 8),
-            ))
+            f.write(
+                build_two_word_ass(
+                    timed_words,
+                    shot_boundaries,
+                    shots,
+                    caption_style,
+                    play_res_x=cfg["play_res_x"],
+                    play_res_y=cfg["play_res_y"],
+                )
+            )
 
+        default_moves = ["push_in", "pan_right", "pull_out", "pan_left", "tilt_up", "drift"]
         rendered_shots = []
         for i, (shot, img_path) in enumerate(zip(shots, img_paths)):
             start_time, end_time, _ = shot_boundaries[i]
-            duration = max(end_time - start_time, 0.35)
+            duration = max(end_time - start_time, 0.5)
             frames = max(int(round(duration * FPS)), 1)
-
-            # Ken Burns alternating Zoompan effect
-            #
-            # BUGFIX: the zoom expression used to be
-            #   if(eq(mod(on,2),0), scale_expr, zoom_expr)
-            # which re-seeds `zoom` back to the constant scale_expr on EVERY
-            # even frame, not just the first one. Since zoompan's `zoom` self-
-            # reference means "previous frame's output zoom", that reset wipes
-            # out the accumulated increment every other frame — the net effect
-            # measured in testing was zero visible motion across the whole
-            # shot (verified: a 150-frame/5s render moved a reference marker
-            # by 0 px). `eq(on,0)` seeds the start zoom exactly once, on the
-            # first frame of the shot, then lets every subsequent frame
-            # accumulate zoom_expr on top of the previous frame — restoring
-            # the intended continuous 1.0<->1.12 Ken Burns ramp.
-            # Loop engineering: force the last shot to always zoom OUT
-            # (scale_expr=1.12, zoom_expr="zoom-0.0006") so it ends near 1.0 —
-            # matching shot 0's starting zoom and making the replay cut seamless.
-            # Without this, an even-indexed last shot would start at 1.0 and
-            # zoom IN, creating a jarring jump back to shot 0 (also at 1.0).
-            # Note: only changes behaviour when len(shots)-1 is even (i.e.,
-            # 12-shot or 14-shot videos); odd-indexed last shots already zoom out.
+            move = shot.get("camera_move") or default_moves[i % len(default_moves)]
             if i == len(shots) - 1:
-                zoom_expr = "zoom-0.0006"
-                scale_expr = "1.12"
-            else:
-                zoom_expr = "zoom+0.0006" if i % 2 == 0 else "zoom-0.0006"
-                scale_expr = "1.0" if i % 2 == 0 else "1.12"
+                move = "pull_out"
 
+            vf = build_camera_filter(move, frames, cfg["size"])
             out_shot = f"{work_dir}/shot_rendered_{i}.mp4"
-            subprocess.run([
-                "ffmpeg", "-y", "-loop", "1", "-i", img_path,
-                "-vf", f"scale={cfg['scale']},zoompan=z='if(eq(on,0),{scale_expr},{zoom_expr})':d={frames}:s={cfg['size']}:fps={FPS}",
-                "-frames:v", str(frames), "-r", str(FPS),
-                "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p", "-an", out_shot
-            ], check=True, capture_output=True, timeout=120)
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-loop", "1", "-i", img_path,
+                    "-vf", vf,
+                    "-frames:v", str(frames), "-r", str(FPS),
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "21", "-pix_fmt", "yuv420p", "-an", out_shot,
+                ],
+                check=True, capture_output=True, timeout=120,
+            )
             rendered_shots.append(out_shot)
 
         concat_list_path = f"{work_dir}/concat_list.txt"
@@ -537,37 +566,48 @@ def render_video(job_id: str, account_id: str, shots: list, audio_url: str, musi
                 f.write(f"file '{s}'\n")
 
         concat_out = f"{work_dir}/concat_out.mp4"
-        subprocess.run([
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list_path,
-            "-c", "copy", concat_out
-        ], check=True, capture_output=True, timeout=120)
-
-        captioned_out = f"{work_dir}/captioned.mp4"
-        subprocess.run([
-            "ffmpeg", "-y", "-i", concat_out, "-vf", f"ass='{ass_path}'",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p", "-an", captioned_out
-        ], check=True, capture_output=True, timeout=120)
-
-        final_out = f"{work_dir}/final_{job_id}.mp4"
-        
-        # Audio Ducking (Sidechain compression)
-        # 1. Boost the TTS voice slightly (volume=1.5)
-        # 2. Drop the base background music (volume=0.3)
-        # 3. Duck the music when the voice speaks (sidechaincompress)
-        # 4. Mix them (amix divides volume by 2 to prevent clipping, so we apply a 2x boost to the final mix)
-        filter_complex = (
-            "[0:a]volume=1.5,asplit=2[voice_main][voice_sc]; "
-            "[1:a]volume=0.3[bg_vol]; "
-            "[bg_vol][voice_sc]sidechaincompress=threshold=-22dB:ratio=4:attack=5:release=50[bg_ducked]; "
-            "[voice_main][bg_ducked]amix=inputs=2:duration=first:dropout_transition=2:weights=2 1[mix]; "
-            "[mix]volume=2.0[aout]"
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list_path, "-c", "copy", concat_out],
+            check=True, capture_output=True, timeout=120,
         )
 
-        subprocess.run([
-            "ffmpeg", "-y", "-i", master_audio, "-stream_loop", "-1", "-i", bg_music_path, "-i", captioned_out,
-            "-filter_complex", filter_complex, "-map", "2:v", "-map", "[aout]",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2", "-shortest", final_out
-        ], check=True, timeout=120)
+        captioned_out = f"{work_dir}/captioned.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", concat_out, "-vf", f"ass='{ass_path}'",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-an", captioned_out,
+            ],
+            check=True, capture_output=True, timeout=180,
+        )
+
+        final_out = f"{work_dir}/final_{job_id}.mp4"
+        fade_start = max(0.5, total_video_duration - 0.4)
+
+        # Broadcast audio mix matching ai-history-shorts (-14.5 LUFS, quiet bed ducked cleanly under speech)
+        filter_complex = (
+            "[0:a]equalizer=f=3000:t=q:w=1.2:g=1.8,acompressor=threshold=-18dB:ratio=2.4:attack=10:release=120,"
+            "volume=1.35,asplit=2[voice_main][voice_sc];"
+            "[1:a]volume=0.22[bg_vol];"
+            "[bg_vol][voice_sc]sidechaincompress=threshold=-24dB:ratio=4:attack=5:release=70[bg_ducked];"
+            "[voice_main][bg_ducked]amix=inputs=2:duration=longest:dropout_transition=2:weights=2.2 1,"
+            f"afade=t=out:st={fade_start:.2f}:d=0.35,"
+            "loudnorm=I=-14.5:TP=-1.5:LRA=9[aout]"
+        )
+
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-i", master_audio,
+                "-stream_loop", "-1", "-i", bg_music_path,
+                "-i", captioned_out,
+                "-filter_complex", filter_complex,
+                "-map", "2:v", "-map", "[aout]",
+                "-t", f"{total_video_duration:.2f}",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+                "-movflags", "+faststart", final_out,
+            ],
+            check=True, timeout=180,
+        )
 
         env_suffix = account_id.upper().replace("-", "_")
         cloud_name = payload_creds.get("cloud_name") if payload_creds else os.environ.get(f"CLOUDINARY_CLOUD_NAME_{env_suffix}")
@@ -582,10 +622,10 @@ def render_video(job_id: str, account_id: str, shots: list, audio_url: str, musi
         upload_result = cloudinary.uploader.upload(
             final_out,
             resource_type="video",
-            folder=cfg['cloudinary_folder']
+            folder=cfg["cloudinary_folder"],
         )
 
-        video_url = upload_result['secure_url']
+        video_url = upload_result["secure_url"]
         print(f"[{job_id}] Render complete. URL: {video_url}")
 
         if callback_url:
@@ -593,16 +633,13 @@ def render_video(job_id: str, account_id: str, shots: list, audio_url: str, musi
                 response = requests.post(
                     callback_url,
                     json={"jobId": job_id, "mp4Url": video_url},
-                    timeout=15
+                    timeout=15,
                 )
                 response.raise_for_status()
             except Exception as e:
                 print(f"[{job_id}] CRITICAL: Callback failed: {e}")
 
-        return {
-            "jobId": job_id,
-            "videoUrl": video_url
-        }
+        return {"jobId": job_id, "videoUrl": video_url}
 
     except Exception as e:
         print(f"[{job_id}] CRITICAL: Render failed mid-execution: {e}")
@@ -612,6 +649,25 @@ def render_video(job_id: str, account_id: str, shots: list, audio_url: str, musi
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+@app.function(cpu=8.0, memory=8192, timeout=1800, secrets=[modal.Secret.from_name("cloudinary")])
+def render_vox_video(
+    job_id: str,
+    account_id: str,
+    title: str,
+    vox_blueprint: Dict[str, Any],
+    audio_url: str,
+    callback_url: str,
+    shot_audio_urls: Optional[List[str]] = None,
+    payload_creds: Optional[Dict[str, Any]] = None,
+):
+    if "/opt/vox_assets" not in sys.path:
+        sys.path.insert(0, "/opt/vox_assets")
+    from vox_engine import run_vox_render
+
+    return run_vox_render(
+        job_id, account_id, title, vox_blueprint, audio_url, callback_url, shot_audio_urls, payload_creds
+    )
+
 
 @app.function(secrets=[modal.Secret.from_name("cloudinary")])
 @modal.fastapi_endpoint(method="POST")
@@ -620,17 +676,39 @@ async def trigger_render(request: Request):
     job_id = payload.get("jobId")
     account_id = payload.get("accountId")
     shots = payload.get("shots")
+    vox_blueprint = payload.get("vox_blueprint")
+    engine = payload.get("engine")
+    title = payload.get("title") or "Vox Map Explainer"
     audio_url = payload.get("audio_url")
     music_url = payload.get("music_url")
     callback_url = payload.get("callback_url")
-    # New, optional — see lib/constants.ts CAPTION_STYLES / getCaptionStyle().
-    # Missing/older payloads fall back to DEFAULT_CAPTION_STYLE (Montserrat).
     visual_world = payload.get("visual_world")
     caption_style = payload.get("caption_style")
-    # Per-shot TTS — when present, bypasses Whisper alignment entirely
     shot_audio_urls = payload.get("shot_audio_urls")
     payload_creds = payload.get("cloudinary_credentials")
+    tempo = float(payload.get("tempo") or 1.08)
     sync = payload.get("sync", False)
+
+    is_vox = bool(vox_blueprint) or engine == "vox-maps"
+
+    if is_vox:
+        if not all([job_id, account_id, vox_blueprint, callback_url]):
+            raise HTTPException(status_code=400, detail="Missing required Vox Maps fields")
+        if not shot_audio_urls and not audio_url:
+            raise HTTPException(status_code=400, detail="Must provide either shot_audio_urls or audio_url")
+        try:
+            if sync:
+                result = render_vox_video.remote(
+                    job_id, account_id, title, vox_blueprint, audio_url, callback_url, shot_audio_urls, payload_creds
+                )
+                return {"status": "completed", "jobId": job_id, "videoUrl": result["videoUrl"]}
+            render_vox_video.spawn(
+                job_id, account_id, title, vox_blueprint, audio_url, callback_url, shot_audio_urls, payload_creds
+            )
+            return {"status": "queued", "jobId": job_id}
+        except Exception as e:
+            print(f"[trigger_render] render_vox_video failed: {e}")
+            raise HTTPException(status_code=500, detail=str(e))
 
     if not all([job_id, account_id, shots, music_url, callback_url]):
         raise HTTPException(status_code=400, detail="Missing required fields")
@@ -640,10 +718,16 @@ async def trigger_render(request: Request):
     try:
         if sync:
             print(f"[trigger_render] Running synchronously for job {job_id}")
-            result = render_video.remote(job_id, account_id, shots, audio_url, music_url, callback_url, visual_world, caption_style, shot_audio_urls, payload_creds)
+            result = render_video.remote(
+                job_id, account_id, shots, audio_url, music_url, callback_url,
+                visual_world, caption_style, shot_audio_urls, payload_creds, tempo,
+            )
             return {"status": "completed", "jobId": job_id, "videoUrl": result["videoUrl"]}
         else:
-            render_video.spawn(job_id, account_id, shots, audio_url, music_url, callback_url, visual_world, caption_style, shot_audio_urls, payload_creds)
+            render_video.spawn(
+                job_id, account_id, shots, audio_url, music_url, callback_url,
+                visual_world, caption_style, shot_audio_urls, payload_creds, tempo,
+            )
             return {"status": "queued", "jobId": job_id}
     except Exception as e:
         print(f"[trigger_render] render_video failed: {e}")

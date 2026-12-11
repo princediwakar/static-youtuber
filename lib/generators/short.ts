@@ -9,221 +9,144 @@ import {
   NICHE_PROFILES,
   DEFAULT_NICHE_PROFILE,
   QUALITY_GATE_MAX_RETRIES,
-  TEMPLATE_SHOT_COUNTS,
+  HISTORY_PAINTED_STYLE_BASE,
   getCaptionStyle,
+  getChannelEngine,
 } from '../constants';
-import type { FormatTemplate } from '../constants';
 import {
   SlideshowScriptSchema,
   QualityScoreSchema,
   QualityScore,
-  QUALITY_SCORE_DIMENSIONS,
-  ensureTerminalPunctuation
+  ensureTerminalPunctuation,
 } from './schemas';
-import { reserveTopic, releaseTopic, pickFormatTemplate } from './topic';
+import { reserveTopic, releaseTopic } from './topic';
 import { selectExperimentStrategy, buildExperimentSystemPrompt, ExperimentConfig } from '../experimentEngine';
+import { generateVoxMapScript } from './voxMap';
 
-// ─── PASS 1: NARRATIVE GENERATION ─────────────────────────────────────────────
+// ─── PASS 1: NARRATIVE GENERATION (ai-history-shorts 9 rules) ─────────────────
 async function generateNarrative(
-  topic: string, 
-  researchContext: string, 
-  toneInstruction: string, 
+  topic: string,
+  researchContext: string,
+  toneInstruction: string,
   expConfig: ExperimentConfig,
   channelId: string,
 ): Promise<string> {
   const experimentDirectives = buildExperimentSystemPrompt(expConfig, channelId);
 
-  const systemPrompt = `You are a master screenwriter writing a viral, high-retention YouTube Short.
-Your job is to write a highly compelling, fact-dense narrative script based on the provided research.
+  const systemPrompt = `You are a master documentary scriptwriter crafting a 75 to 95 second painted 2D history Short.
+Write a true, riveting narrative script grounded strictly in the provided research context.
 
 ${experimentDirectives}
 
-LENGTH MANDATE (CRITICAL):
-- TARGET ${expConfig.wordCountRange.min}-${expConfig.wordCountRange.max} WORDS (approx. ${expConfig.targetSeconds} seconds of spoken audio).
-- HARD LIMIT: Max 35 seconds of speech. DO NOT EXCEED.
-- You MUST write at least ${expConfig.shotCountRange.min} distinct sentences. The video editor will split your text by punctuation into EXACTLY ${expConfig.shotCountRange.min}-${expConfig.shotCountRange.max} video shots.
+THE 9 MANDATORY RULES:
+1. LENGTH & VOICE: Target ${expConfig.wordCountRange.min}-${expConfig.wordCountRange.max} spoken words (about 75-95 seconds at ~160 WPM).
+2. PRESENT TENSE & PUNCHY LINES: Write in PRESENT TENSE throughout. Keep sentences short and punchy, averaging 7 to 9 words. Mix sharp 3-5 word fragments ("A rank. A number. A pay book.") with vivid action beats.
+3. SECOND-0 DROP-IN: Start mid-scene on the single most surprising visual moment. ZERO intro, ZERO "Have you ever wondered", ZERO "In 1942...", ZERO title card. Then immediately jump back to where the story started.
+4. SECOND-15 CURIOSITY BEAT: Around words 35 to 55 (second 15-18), place a sharp question or reveal pivot that pulls viewers into the middle act.
+5. HOLD THE HERO'S NAME: Do NOT name the hero in the first third of the script. Introduce their name roughly a third of the way in (around words 65 to 85).
+6. FACT-CHECK STRICTLY: Use ONLY facts backed by the research context. Never invent details. Prefix any debated or legendary claim with "They say".
+7. NO GRAPHIC GORE: Never describe blood, severed limbs, exposed anatomy, or corpses. Imply danger cleanly (silhouettes, smoke, shadows, urgency).
+8. HARD-STOP ENDING: Close on one sharp line of irony, modern tie-in, or moral (e.g. a statue people walk past today without knowing). ZERO outro, ZERO "subscribe", ZERO "follow for more".
+9. CLEAN TEXT: Pure spoken prose only. No stage directions, no shot numbers, no markdown, no URLs.
 
-STORYTELLING & PACING:
-- Write in a natural, gripping conversational rhythm. This is for spoken word, not a dense essay.
-- Sentences must sound like a passionate storyteller recounting a high-stakes tale. Use natural punctuation (commas, periods) to guide the narrator's pacing and pauses.
-- Mix short, punchy sentences with flowing, well-connected thoughts to create momentum.
-- Do NOT write dense, comma-heavy sentences like "In 2010, John Smith, a struggling student, built a successful company."
-- Instead, write with momentum: "In 2010, a struggling student named John had an idea. He built a company that changed everything."
-- Use transition words seamlessly to connect ideas and maintain cause-and-effect flow.
+NICHE DIRECTION:
+${toneInstruction}`;
 
-THE HOOK ARCHITECTURE:
-1. The Hook: The first sentence must create a massive curiosity gap (e.g., "[High stakes statement]").
-2. The Context: Ground it in reality fast (e.g., "[Time period]. [Grounding fact]").
-3. The Pivot: Introduce the twist or high stakes.
-
-BREVITY & STYLE (ORWELLIAN CONSTRAINTS):
-1. Cut the Fat: If it is possible to cut a word out, always cut it out. Eliminate fluff, weak verbs, and unnecessary adjectives. Make every word tell.
-2. Active Voice Only: Never use the passive where you can use the active (e.g., Use "The CEO destroyed the company" instead of "The company was destroyed by the CEO").
-3. No Clichés: Never use a metaphor, simile, or phrase you are used to seeing in print (e.g., NO "the rest is history," "skyrocketed to success," or "a force to be reckoned with").
-4. Simple Language: Never use a long word where a short one will do. Never use jargon if you can use an everyday English equivalent.
-
-CONTENT POLICY (STRICT):
-- Do NOT describe graphic violence, gore, exposed internal anatomy, or visceral bodily trauma.
-- Build tension psychologically. Focus on the stakes and the situation, not blood.
-- The RESEARCH CONTEXT includes a "Source: URL". This is for grounding only. NEVER include the URL in the narrative, NEVER read it aloud, and NEVER mention "source" or the link.
-
-TONE MANDATE:
-${toneInstruction}
-
-BAN ON "ESSAY" LANGUAGE (CRITICAL):
-- NEVER write summary conclusions like "This story teaches us about human potential" or "It shows the power of persistence."
-- NEVER write CTAs ("subscribe", "like").
-- End on a mic-drop moment, a shocking realization, or a profound open question. Show, don't tell. Let the facts speak for themselves.
-
-FORMATTING:
-- Use digits and symbols for numbers (e.g., "$1.4B", "26%") to keep the text visually concise for the captions.
-- Output pure prose. NO JSON. NO formatting. Just the story.`;
-
-  const userPrompt = `TOPIC: ${topic}\n\nRESEARCH CONTEXT (TREAT AS ABSOLUTE FACT):\n${researchContext}`;
+  const userPrompt = `TOPIC IDEA: ${topic}\n\nRESEARCH CONTEXT (ABSOLUTE TRUTH):\n${researchContext}`;
 
   const raw = await chatCompletion(
     [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt }
+      { role: 'user', content: userPrompt },
     ],
-    { temperature: 0.7, maxTokens: 1024, responseJson: false, timeout: 600_000 }
+    { temperature: 0.7, maxTokens: 1400, responseJson: false, timeout: 600_000 }
   );
 
-  if (!raw) throw new Error('Pass 1: DeepSeek returned empty narrative');
-  return raw as string;
+  if (!raw) throw new Error('Pass 1: LLM returned empty narrative');
+  return raw.trim();
 }
 
-// ─── PASS 2: EDITOR / CHUNKING ────────────────────────────────────────────────
+// ─── PASS 2: SHOT TABLE + CAST BIBLE + STYLE LINE ─────────────────────────────
 async function chunkScriptToJSON(
-  narrative: string, 
+  narrative: string,
   topic: string,
   researchContext: string,
-  niche: string, 
-  aestheticInstruction: string, 
+  niche: string,
   expConfig: ExperimentConfig,
   validationFeedback?: string,
   attempt: number = 0,
 ): Promise<unknown> {
   const shotCounts = expConfig.shotCountRange;
-  const formatTemplate = expConfig.formatTemplate;
-  
-  const systemPrompt = `You are a precision video editor and audio engineer.
-Your job is to take a completed narrative script and slice it into exactly ${shotCounts.min}-${shotCounts.max} shots, formatted as strict JSON.
 
-EXPERIMENT PROTOCOL:
-- Target Duration: ${expConfig.targetSeconds}s
-- Hook Style: ${expConfig.hookStyle}
-- Shot Count: EXACTLY ${shotCounts.min}-${shotCounts.max} shots.
+  const systemPrompt = `You are a master animation director and precision editor building a ${shotCounts.min}-${shotCounts.max} shot painted 2D history Short.
 
-FORMAT: ${formatTemplate}
-VISUAL WORLD: ${NICHE_PROFILES[niche]?.aestheticId || 'learn-technical'}
+CRITICAL TASK:
+1. Define a concise "cast_bible" (max 180 chars) describing the exact recurring look of the Lead and 2-3 Supporting characters (e.g. "Lead: chunky brown bear in olive Polish army beret; Cast: three rosy-cheeked Polish soldiers in khaki uniforms and wool caps").
+2. Slice the NARRATIVE verbatim into EXACTLY ${shotCounts.min}-${shotCounts.max} consecutive shots (1.5 to 3 seconds of speech per shot, roughly 5-10 words per shot) so NO frame ever sits still.
 
-DUAL-TEXT MANDATE (CRITICAL):
-Each shot has TWO text fields for different modalities:
+DUAL-TEXT MANDATE:
+1. "caption_text" — Exact verbatim slice of the narrative in natural Sentence Case with all punctuation preserved. Max 12 words per shot. Never repeat any phrase.
+2. "spoken_text" — Identical to caption_text EXCEPT digit numbers/currency become spoken words ("1944" -> "nineteen forty-four", "$10M" -> "ten million dollars", "92%" -> "ninety-two percent"). Final shot MUST end with terminal punctuation (. ! ?).
 
-1. "caption_text" — The EXACT verbatim text from the narrative, burned onto the screen.
-   - VERBATIM SLICING ONLY: You MUST preserve the exact prose, grammar, and punctuation of the narrative. Do NOT rewrite, paraphrase, summarize, or convert to title-case fragments.
-   - PUNCTUATION IS CRITICAL (DO NOT DROP PERIODS!): You MUST keep all commas, periods, and question marks EXACTLY as they appear in the narrative. If a shot completes a sentence, IT MUST END WITH A PERIOD. Do not strip ending punctuation, as it dictates the pacing for the text-to-speech engine!
-   - WORD LIMIT: No shot may contain more than 10 words.
-   - If a sentence is long, SPLIT it across multiple consecutive shots. Maintain the exact flow and punctuation of the sentence across the shots (e.g., Shot 1: "When the market crashed,", Shot 2: "they bought everything.").
-   - Keep symbols and abbreviations as-is from the narrative (e.g., "$1.4B", "26%", "CEO").
-   - NO REPETITION: Do NOT repeat the exact same caption or spoken text across multiple shots.
+VISUAL SHOT TABLE RULES (CRITICAL):
+For every shot's "visual_prompt":
+- Describe the exact 9:16 vertical scene (subject action, setting, lighting, camera framing: close-up, wide establishing, low-angle, over-shoulder, silhouette).
+- Keep the recurring characters matching your "cast_bible" in every frame they appear.
+- NO blood, NO gore, NO weapons wounding bodies, NO text/letters/signs/watermarks inside the artwork.
+- Pick a distinct "camera_move" per shot ("push_in", "pull_out", "pan_left", "pan_right", "tilt_up", "drift") and avoid repeating the same move back-to-back.
 
-2. "spoken_text" — Nearly identical to caption_text. The ONLY change allowed is converting digit-form numbers to their spoken word equivalents.
-   RULE: spoken_text = caption_text, with ONLY these substitutions:
-   - Digit sequences → spoken number words. Examples:
-     - "7 years" → "seven years"
-     - "20 times" → "twenty times"
-     - "$1.4B" → "one point four billion dollars"
-     - "26%" → "twenty-six percent"
-     - "500M" → "five hundred million"
-   DO NOT CHANGE ANYTHING ELSE:
-   - Acronyms and abbreviations stay as-is: "POW" → "POW", "CEO" → "CEO", "FBI" → "FBI".
-     Whisper transcribes spoken acronyms as the full word ("POW"), not letter-by-letter ("P O W").
-   - Proper names, brand names, and all other words are VERBATIM from caption_text.
-   - If caption_text contains no digits, spoken_text is IDENTICAL to caption_text.
-   - Never add, remove, or reorder words beyond the digit→word substitution.
+TITLE & METADATA RULES (CRITICAL):
+- "title": 5 to 8 words, Title Case, ending with ONE fitting emoji, and NEVER naming the hero (e.g. "The Bear Who Fought In World War II 🐻"). Do NOT append "#Shorts" to the title.
+- "description": 1-2 engaging SEO paragraphs summarizing the true historical story without spoilers on the punchline.
+- "voiceName": Use "jon-british-male" (calm British documentary narrator).
 
-VOICE SELECTION — Choose the voiceName that best matches the niche's tone:
-- aaron-american-male: Natural, clear American male.
-- greg-american-conversational-male: Conversational, natural American male.
-- jon-british-male: Professional, experienced British male.
-- kylie-hinze-conversational-american-female: Conversational, upbeat American female.
-- mallory-handford-energetic-american-female: Energetic, bright American female.
-- melissa-harlow-slow-conversational-american-female: Slow, conversational American female.
-- sameer-hindi-male: Clear, professional Hindi male.
-- vikram-hindi-male: Deep, authoritative Hindi male.
-
-VISUAL AESTHETICS & SHOT VARIETY MANDATE (CRITICAL):
-Visual World: ${aestheticInstruction}
-
-To prevent repetitive, boring images, you MUST use a "Shot Sequence Architecture". You must violently alternate the camera distance and subject for EVERY single shot. Cycle through these 4 shot types in order:
-1. WIDE ESTABLISHING SHOT (e.g., A massive, empty brutalist room)
-2. MACRO INSERT SHOT (e.g., Extreme close-up of sweat on a fingerprint)
-3. OVER-THE-SHOULDER / POV (e.g., Looking down at a shredded document)
-4. ABSTRACT / TEXTURAL (e.g., Pure heavy film grain over oxidized metal)
-
-- Write a highly descriptive, visceral paragraph for the visual_prompt.
-- NEVER describe the same shot type twice in a row. 
-- HARD BAN: No glassmorphism, no glossy 3D, no "cinematic lighting", no neon. Describe physical mediums (halftone, xerox, polaroid, 35mm film, risograph, CCTV).
-- CRITICAL: NO written words, letters, or numbers in the scene. Represent documents with abstract redacted black bars or blank scribbles.
-
-CENSORSHIP & NSFW GUARDRAILS (ZERO TOLERANCE):
-- FORBIDDEN WORDS: blood, bloody, wound, severed, arterial, flesh, visceral, raw, bare chest, corpse, dead, murder.
-- Focus on the gear, the environment, and the urgency. Keep anatomy out of frame or completely obscured in darkness.
-
-JSON SCHEMA TO FOLLOW:
+JSON SCHEMA:
 {
   "fact_check_and_sources": [
-    { "claim": "Exact fact 1", "source": "Source context 1" },
-    { "claim": "MUST provide at least 3 facts", "source": "Source 2" },
-    { "claim": "Fact 3", "source": "Source 3" }
+    { "claim": "Exact verified fact 1", "source": "Source 1" },
+    { "claim": "Exact verified fact 2", "source": "Source 2" },
+    { "claim": "Exact verified fact 3", "source": "Source 3" }
   ],
-  "visual_world": "MUST EXACTLY MATCH THE VISUAL WORLD SPECIFIED ABOVE",
-  "format_template": "${formatTemplate}",
-  "voiceName": "pick the best match from the voice catalog above",
-  "title": "5-100 chars, no period. Front-load the key claim or keyword in the first ~40 characters (mobile truncation point). Should read like a search snippet.",
-  "description": "SEO-optimized 1-2 paragraphs. FIRST SENTENCE must restate the core fact in natural searchable language (this is what appears in Shorts search snippets). Subsequent sentences summarize what the viewer learns. Include relevant keywords.",
-  "tags": ["must", "have", "at-least", "five", "tags"],
+  "engine": "history-shorts",
+  "visual_world": "history-painted-2d",
+  "format_template": "HISTORY_STORY",
+  "voiceName": "jon-british-male",
+  "cast_bible": "Concise visual description of Lead + Supporting cast kept consistent across all frames",
+  "title": "5 To 8 Word Title Case Hero Unnamed 🐻",
+  "description": "1-2 SEO paragraphs describing the true historical event.",
+  "tags": ["history", "true story", "documentary", "shorts", "untold history"],
   "shots": [
     {
       "id": 1,
-      "visual_prompt": "cinematic paragraph describing the scene... NO GORE. NO TEXT.",
-      "caption_text": "The exact verbatim slice of the narrative. Must include natural punctuation (periods, commas) to ensure proper TTS pacing.",
-      "spoken_text": "IDENTICAL to caption_text except digits become words. Preserve all punctuation so the TTS engine pauses correctly. FINAL SHOT MUST END WITH TERMINAL PUNCTUATION (. ! ?)",
+      "visual_prompt": "Wide low-angle shot of the cast on a smoky hillside, warm sunset flares against deep indigo shadows. No text, no gore.",
+      "caption_text": "Exact verbatim slice from narrative.",
+      "spoken_text": "Exact verbatim slice with numbers as words.",
+      "camera_move": "push_in",
       "is_conclusion": false
     }
   ],
-  "thumbnailPrompt": "30-500 char thumbnail desc. STRICTLY PG-13. NO GORE."
+  "thumbnailPrompt": "Dramatic 16:9 cel-shaded painted illustration of the impossible opening scene, no text or letters."
 }
-LOOP DESIGN FOR REPLAY:
-The final shot's closing phrase should echo the opening line's concept or question,
-so that a replay feels deliberate rather than abrupt. If shot 1's hook is a question,
-let the last caption resonate with it thematically — favor a question mark or an
-open, evocative statement over a flat "case closed" line. Every shot, including this
-one, still MUST end with terminal punctuation (. ! ?). The "open" feeling comes from
-word choice, never from dropping the punctuation mark.
-
-Only the LAST shot must have is_conclusion: true.`;
+Only the LAST shot has "is_conclusion": true.`;
 
   let userPrompt = `TOPIC: ${topic}
 RESEARCH CONTEXT: ${researchContext}
 
-NARRATIVE TO CHUNK:
+NARRATIVE TO SLICE VERBATIM:
 ${narrative}
 
-Slice this narrative into the exact JSON schema.`;
+Produce ${shotCounts.min}-${shotCounts.max} shots in strict JSON.`;
 
   if (validationFeedback) {
-    userPrompt += `\n\nPREVIOUS ATTEMPT VALIDATION ERRORS:\n${validationFeedback}\n\nCRITICAL FIX INSTRUCTIONS:\n1. To fix character/word limit errors, DO NOT paraphrase, summarize, or delete words. Instead, SPLIT the long text across multiple consecutive shots. Maintain 100% verbatim text from the narrative.\n2. To fix EXACT DUPLICATE errors, you must stop repeating the same text. Advance the narrative to the next sentence.\n3. If "visual_prompt" is too short, EXPAND each scene with more cinematic detail — lighting, mood, camera angle, environment, texture, and atmosphere. Each visual_prompt should read like a vivid scene direction.\n4. Fix ALL array length constraints (tags, fact checks).\n5. Ensure the final shot's spoken_text ends with a period, exclamation mark, or question mark.`;
+    userPrompt += `\n\nPREVIOUS ATTEMPT ERRORS:\n${validationFeedback}\n\nFIX INSTRUCTIONS:\n- Split long sentences verbatim across consecutive shots instead of paraphrasing or repeating.\n- Ensure shot count is between ${shotCounts.min} and ${shotCounts.max}.\n- Ensure visual_prompt is 20-500 chars with zero gore and zero text.\n- Ensure title is 5-8 words with one emoji and hero unnamed.`;
   }
 
   const raw = await chatCompletion(
     [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt }
+      { role: 'user', content: userPrompt },
     ],
-    { temperature: Math.min(0.8, 0.2 + attempt * 0.15), maxTokens: 4096, responseJson: true, timeout: 600_000 }
+    { temperature: Math.min(0.75, 0.2 + attempt * 0.15), maxTokens: 6000, responseJson: true, timeout: 600_000 }
   );
 
   return ensureTerminalPunctuation(extractJson(raw));
@@ -236,51 +159,83 @@ async function scoreScript(
   niche: string,
   minScore: number,
 ): Promise<QualityScore> {
-  const prompt = `You are the final quality controller for a ${niche} YouTube Shorts channel. 
-Evaluate this script against the provided raw research data and strict safety policies.
+  const prompt = `You are the quality director for a ${niche} painted-2D history Shorts channel.
+Evaluate this script against the research context and the 9 ai-history-shorts rules.
 
 RESEARCH CONTEXT (TRUTH):
 ${researchContext}
 
-SCRIPT TO EVALUATE:
+SCRIPT:
 ${JSON.stringify({
   title: script.title,
-  description: script.description,
-  thumbnailPrompt: script.thumbnailPrompt,
-  shots: script.shots.map(s => ({ caption_text: s.caption_text, spoken_text: s.spoken_text, visual_prompt: s.visual_prompt }))
+  cast_bible: script.cast_bible,
+  shots: script.shots.map(s => ({ caption_text: s.caption_text, visual_prompt: s.visual_prompt })),
 }, null, 2)}
 
 SCORING RUBRIC (0-10):
-- specificity (0-10): Are the exact dates, names, and numbers from the research context present?
-- hook_strength (0-10): Is the first shot gripping?
-- information_density (0-10): Does the story flow well without filler?
-- tone_calibration (0-10): Does it match the niche tone?
-- pacing (0-10): Will the natural punctuation flow well?
-- visual_entropy (0-10): Are images varied?
-- visual_coherence (0-10): Are images cohesive?
-- caption_flow (0-10): If you read just the text in sequence, does it read smoothly?
-- hook_payoff_match (0-10): Does the title and thumbnailPrompt accurately represent what the shots actually deliver? A viewer who reads the title/thumbnail then watches the whole thing should feel the payoff matched the promise — score low for any bait-and-switch, exaggeration, or unresolved tease.
-- overall (0-10): The final composite score (average of the above). Must be 0 if Censorship or Style-Drift checks fail.
+- specificity: Real dates, locations, and details match research_context?
+- hook_strength: Does shot 1 drop straight into an impossible moment with zero preamble?
+- information_density: Does every shot advance the story in short, punchy present-tense lines?
+- tone_calibration: Calm documentary storyteller, no hype/CTAs, "They say" on debated claims?
+- pacing: 26-32 tight shots, curiosity beat around shot 5-8, hard-stop ending?
+- visual_entropy: Every frame changes framing/angle/action?
+- visual_coherence: Recurring cast and painted world stay consistent?
+- caption_flow: Captions read smoothly in sequence without duplicates?
+- hook_payoff_match: Title (5-8 words, hero unnamed, 1 emoji) matches the payoff?
+- overall: Composite average. MUST be 0 if gore/blood or text-in-frame appears.
 
-CRITICAL CENSORSHIP CHECK:
-If ANY visual_prompt contains explicit gore, blood, or visceral anatomy descriptions, you MUST score 'overall' as 0 and set 'approved' to false. State the exact trigger word in the 'issues' array.
-
-CRITICAL STYLE-DRIFT CHECK:
-If ANY visual_prompt describes glassmorphism, frosted/liquid glass, glossy soft-3D renders, pastel gradient blobs, isometric dioramas, bento grids, neon wireframes, or sumi-e ink wash, you MUST score 'overall' as 0 and set 'approved' to false. State the exact offending phrase in the 'issues' array.
-
-APPROVAL RULE:
-Set 'approved' to true ONLY IF 'overall' >= ${minScore}. Otherwise set 'approved' to false.
-
+Set approved=true ONLY IF overall >= ${minScore}.
 Output JSON:
-{ "specificity": 0, "hook_strength": 0, "information_density": 0, "tone_calibration": 0, "pacing": 0, "visual_entropy": 0, "visual_coherence": 0, "caption_flow": 0, "hook_payoff_match": 0, "overall": 0, "issues": ["string"], "approved": boolean }`;
+{ "specificity": 0, "hook_strength": 0, "information_density": 0, "tone_calibration": 0, "pacing": 0, "visual_entropy": 0, "visual_coherence": 0, "caption_flow": 0, "hook_payoff_match": 0, "overall": 0, "issues": ["string"], "approved": false }`;
 
   const raw = await chatCompletion(
     [{ role: 'user', content: prompt }],
-    { temperature: 0.1, maxTokens: 2048, responseJson: true },
+    { temperature: 0.1, maxTokens: 1500, responseJson: true },
   );
 
   if (!raw) throw new Error('Quality gate returned empty response');
   return QualityScoreSchema.parse(extractJson(raw));
+}
+
+function buildFinalHistoryScript(
+  validated: z.infer<typeof SlideshowScriptSchema>,
+  expConfig: ExperimentConfig,
+  preferredVoice?: string,
+): SlideshowScript {
+  const aesthetic = AESTHETICS['history-painted-2d'];
+  const castLine = validated.cast_bible
+    ? `Keep characters consistent: ${validated.cast_bible.trim().replace(/\.$/, '')}.`
+    : 'Keep all recurring characters consistent across every scene.';
+
+  const hookWords = validated.shots[0].caption_text.split(/\s+/).slice(0, 4).join(' ');
+  const hook_intro = hookWords.replace(/[.!?:;,]/g, '');
+
+  return {
+    title: validated.title.replace(/\s*#shorts\b/gi, '').trim(),
+    description: `${validated.description}\n\n#shorts #history #truestory`,
+    engine: 'history-shorts',
+    visual_world: 'history-painted-2d',
+    format_template: 'HISTORY_STORY',
+    voiceName: preferredVoice || validated.voiceName || 'jon-british-male',
+    cast_bible: validated.cast_bible,
+    fact_check_and_sources: validated.fact_check_and_sources.map(f => `${f.claim} → ${f.source}`).join('\n'),
+    tags: Array.from(new Set([...validated.tags, 'history', 'shorts', 'story'])),
+    shots: validated.shots.map((shot, idx) => {
+      const moves = ['push_in', 'pan_right', 'pull_out', 'pan_left', 'tilt_up', 'drift'] as const;
+      return {
+        id: shot.id,
+        visual_prompt: `${HISTORY_PAINTED_STYLE_BASE} ${castLine} ${shot.visual_prompt} No text, no letters, no captions, no watermark.`,
+        caption_text: shot.caption_text,
+        spoken_text: shot.spoken_text,
+        camera_move: shot.camera_move || moves[idx % moves.length],
+        is_conclusion: shot.is_conclusion,
+      };
+    }),
+    thumbnailPrompt: `${aesthetic.thumbnailPrefix}${validated.thumbnailPrompt}`,
+    hook_intro,
+    experiment_id: expConfig.id,
+    experiment_config: expConfig,
+  };
 }
 
 // ─── MAIN GENERATION PIPELINE ────────────────────────────────────────────────
@@ -289,23 +244,30 @@ export async function generateScript(
   niche: string,
   accountId: string,
 ): Promise<{ script: SlideshowScript; topic: string; formatTemplate: string }> {
+  const engine = getChannelEngine(accountId);
+  if (engine === 'vox-maps') {
+    return generateVoxMapScript(step, niche, accountId);
+  }
+
   const profile = NICHE_PROFILES[niche] ?? DEFAULT_NICHE_PROFILE;
-  const aesthetic = AESTHETICS[profile.aestheticId] ?? Object.values(AESTHETICS)[0];
+  const aesthetic = AESTHETICS[profile.aestheticId] ?? AESTHETICS['history-painted-2d'];
 
   const { expConfig, reserved } = await step.run('init-topic', async () => {
     const exp = selectExperimentStrategy(accountId, niche);
     const res = await reserveTopic(niche, accountId);
     return { expConfig: exp, reserved: res };
   });
-  
+
   try {
-    const narrative = await step.run('generate-narrative', () => generateNarrative(
-      reserved.topic, 
-      reserved.research_context, 
-      profile.toneInstruction, 
-      expConfig,
-      accountId
-    ));
+    const narrative = await step.run('generate-narrative', () =>
+      generateNarrative(
+        reserved.topic,
+        reserved.research_context,
+        profile.toneInstruction,
+        expConfig,
+        accountId,
+      )
+    );
 
     let lastScore: QualityScore | null = null;
     let validationFeedback = '';
@@ -313,32 +275,25 @@ export async function generateScript(
     let bestScoreValue = -1;
 
     for (let attempt = 0; attempt <= QUALITY_GATE_MAX_RETRIES; attempt++) {
-      const parsed = await step.run(`script-attempt-${attempt}`, () => chunkScriptToJSON(
-        narrative,
-        reserved.topic,
-        reserved.research_context,
-        niche,
-        aesthetic.instruction,
-        expConfig,
-        validationFeedback || undefined,
-        attempt,
-      ));
+      const parsed = await step.run(`script-attempt-${attempt}`, () =>
+        chunkScriptToJSON(
+          narrative,
+          reserved.topic,
+          reserved.research_context,
+          niche,
+          expConfig,
+          validationFeedback || undefined,
+          attempt,
+        )
+      );
 
       validationFeedback = '';
 
-      // Force-coerce visual_world and ensure format_template
       if (parsed && typeof parsed === 'object') {
-        (parsed as any).visual_world = aesthetic.id;
-        (parsed as any).format_template = expConfig.formatTemplate;
-
-        // Ensure title curiosity and mandatory #Shorts hashtag
-        if (typeof (parsed as any).title === 'string') {
-          let cleanTitle = (parsed as any).title.trim();
-          if (!cleanTitle.includes('#Shorts')) {
-            cleanTitle = `${cleanTitle} #Shorts`;
-          }
-          (parsed as any).title = cleanTitle;
-        }
+        (parsed as any).engine = 'history-shorts';
+        (parsed as any).visual_world = 'history-painted-2d';
+        (parsed as any).format_template = 'HISTORY_STORY';
+        (parsed as any).voiceName = profile.preferredVoice || (parsed as any).voiceName || 'jon-british-male';
       }
 
       let validated: z.infer<typeof SlideshowScriptSchema>;
@@ -355,7 +310,6 @@ export async function generateScript(
         throw zodErr;
       }
 
-      // Validate caption text for on-screen rendering constraints
       const captionValidation = validateAllCaptions(
         validated.shots.map(s => ({ caption_text: s.caption_text, spoken_text: s.spoken_text })),
         getCaptionStyle(aesthetic.id),
@@ -366,7 +320,9 @@ export async function generateScript(
         throw new NonRetriableError(`Caption validation failed:\n${validationFeedback}`);
       }
 
-      const score = await step.run(`score-script-${attempt}`, () => scoreScript(validated, reserved.research_context, niche, profile.minQualityScore));
+      const score = await step.run(`score-script-${attempt}`, () =>
+        scoreScript(validated, reserved.research_context, niche, profile.minQualityScore)
+      );
 
       if (score.overall > bestScoreValue) {
         bestScoreValue = score.overall;
@@ -374,80 +330,31 @@ export async function generateScript(
       }
 
       const passesFloor = score.overall >= profile.minQualityScore;
-      if (score.approved && !passesFloor) {
-        console.warn(
-          `[TopicGenerator] Quality gate: model self-reported approved=true but score ` +
-          `(overall=${score.overall}, min=${profile.minQualityScore}) failed the code-side floor. Treating as not approved.`
-        );
-      }
-
       if (score.approved && passesFloor) {
-        const hookWords = validated.shots[0].caption_text.split(/\s+/).slice(0, 4).join(' ');
-        const hook_intro = hookWords.replace(/[.!?:;,]/g, '');
         return {
-          script: {
-            title: validated.title,
-            description: `${validated.description}\n\n#Shorts`,
-            visual_world: validated.visual_world,
-            format_template: validated.format_template,
-            voiceName: profile.preferredVoice || validated.voiceName,
-            fact_check_and_sources: validated.fact_check_and_sources.map(f => `${f.claim} → ${f.source}`).join('\n'),
-            tags: Array.from(new Set([...validated.tags, 'shorts', 'short'])),
-            shots: validated.shots.map(shot => ({
-              id: shot.id,
-              visual_prompt: `${aesthetic.imagePrefix}Scene description: ${shot.visual_prompt}`,
-              caption_text: shot.caption_text,
-              spoken_text: shot.spoken_text,
-              is_conclusion: shot.is_conclusion,
-            })),
-            thumbnailPrompt: `${aesthetic.thumbnailPrefix}${validated.thumbnailPrompt}`,
-            hook_intro,
-            experiment_id: expConfig.id,
-            experiment_config: expConfig,
-          },
+          script: buildFinalHistoryScript(validated, expConfig, profile.preferredVoice),
           topic: reserved.topic,
-          formatTemplate: expConfig.formatTemplate,
+          formatTemplate: 'HISTORY_STORY',
         };
       }
+
       lastScore = score;
-      validationFeedback = `Quality Gate Failed. Issues: ${score.issues.join(' | ')}`;
+      validationFeedback = `Quality Gate Failed (score=${score.overall}). Issues: ${score.issues.join(' | ')}`;
     }
-    
-    // Auto-healing fallback: If quality score was slightly below threshold but valid, proceed rather than abandoning the job
+
     if (bestValidatedScript) {
-      console.warn(`[QualityGate] Quality floor not strictly met after all retries, but adopting best candidate (score=${bestScoreValue}) to guarantee post delivery.`);
-      const hookWords = bestValidatedScript.shots[0].caption_text.split(/\s+/).slice(0, 4).join(' ');
-      const hook_intro = hookWords.replace(/[.!?:;,]/g, '');
+      console.warn(`[QualityGate] Adopting best candidate (score=${bestScoreValue}) for delivery.`);
       return {
-        script: {
-          title: bestValidatedScript.title,
-          description: `${bestValidatedScript.description}\n\n#Shorts`,
-          visual_world: bestValidatedScript.visual_world,
-          format_template: bestValidatedScript.format_template,
-          voiceName: profile.preferredVoice || bestValidatedScript.voiceName,
-          fact_check_and_sources: bestValidatedScript.fact_check_and_sources.map(f => `${f.claim} → ${f.source}`).join('\n'),
-          tags: Array.from(new Set([...bestValidatedScript.tags, 'shorts', 'short'])),
-          shots: bestValidatedScript.shots.map(shot => ({
-            id: shot.id,
-            visual_prompt: `${aesthetic.imagePrefix}Scene description: ${shot.visual_prompt}`,
-            caption_text: shot.caption_text,
-            spoken_text: shot.spoken_text,
-            is_conclusion: shot.is_conclusion,
-          })),
-          thumbnailPrompt: `${aesthetic.thumbnailPrefix}${bestValidatedScript.thumbnailPrompt}`,
-          hook_intro,
-          experiment_id: expConfig.id,
-          experiment_config: expConfig,
-        },
+        script: buildFinalHistoryScript(bestValidatedScript, expConfig, profile.preferredVoice),
         topic: reserved.topic,
-        formatTemplate: expConfig.formatTemplate,
+        formatTemplate: 'HISTORY_STORY',
       };
     }
 
     if (lastScore) {
-      throw new NonRetriableError(`Script generation failed after all retries. Final LLM critique: ${lastScore.issues.join(' | ')}`);
+      throw new NonRetriableError(`Script generation failed after all retries: ${lastScore.issues.join(' | ')}`);
     }
-    throw new NonRetriableError('Script generation failed after all retries (No score generated)');
+    throw new NonRetriableError('Script generation failed after all retries');
   } catch (err) {
     await step.run('release-topic', () => releaseTopic(reserved.id));
     throw err;

@@ -12,7 +12,7 @@ import {
   uploadSlideAudio,
   uploadMusicTrack,
   uploadThumbnail,
-  cleanupJobArtifacts
+  cleanupJobArtifacts,
 } from '@/lib/cloudinary';
 import { db, query } from '@/lib/database';
 import {
@@ -38,150 +38,172 @@ async function executeAssetPipeline(
   script: any,
   format_template: string,
   niche: string,
-  topic: string,
+  _topic: string,
   skipPublish: boolean,
-  variant: string | null = null
+  _variant: string | null = null,
 ) {
-  // ── Step 2: All Assets Parallel (Narration, Images, Music, Thumbnail) ────────
-  // Calculate estimated duration (word count / 2.5 words per sec + 10s buffer)
+  const isVoxMaps = script.engine === 'vox-maps' && Boolean(script.vox_blueprint);
   const totalWords = script.shots.reduce((acc: number, s: Shot) => acc + s.spoken_text.split(/\s+/).length, 0);
-  const estimatedDurationSec = Math.ceil(totalWords / 2.5) + 10;
-  
-  // Settings based on content type
+  const estimatedDurationSec = Math.ceil(totalWords / 2.5) + 8;
+
   const slideWidth = CF_AI_SLIDE_WIDTH;
   const slideHeight = CF_AI_SLIDE_HEIGHT;
-  const musicDurationLimit = 60;
-  const renderTimeout = '30m';
+  const musicDurationLimit = 110; // Supports 75-105s AI History Shorts
 
-  // ── Step 2: Sequential Asset Generation (Narration, Images, Thumbnail) ────────
-  // Task A: Generate Narration
+  // ── Task A: Generate Per-Shot Narration + Concatenated Master WAV ───────────
   let audioUrl = '';
+  let shotAudioUrls: string[] = [];
   let durationMs = 0;
+
   const jobA = await step.run('check-narration-resume', () => db.getJob(jobId));
-  if (jobA?.narration_audio_url) {
+  if (
+    jobA?.narration_audio_url &&
+    Array.isArray(jobA?.shot_audio_urls) &&
+    jobA.shot_audio_urls.length === script.shots.length
+  ) {
     audioUrl = jobA.narration_audio_url;
+    shotAudioUrls = jobA.shot_audio_urls;
   } else {
-    const creds = await getAccountCredentials(accountId);
     const res = await step.run('generate-audio-narrative', async () => {
+      const creds = await getAccountCredentials(accountId);
       const buffers: Buffer[] = [];
+      const perShotUrls: string[] = [];
       let totalDurationMs = 0;
-      
-      for (let i = 0; i < script.shots.length; i++) {
-        const s = script.shots[i];
-        let text = s.spoken_text.trim();
-        if (!/[.!?]$/.test(text)) text += '.';
-        
-        const sanitized = text
-          .replace(/[‘’`]/g, "'")
-          .replace(/[“”]/g, '"')
-          .replace(/[\u2014—]/g, '... ')
-          .replace(/[^\x00-\x7F]/g, '');
-          
-        const result = await generateShotSpeech(sanitized, script.voiceName, i + 1);
-        buffers.push(result.audioBuffer);
-        totalDurationMs += result.durationMs;
-      }
-      
-      const combinedBuffer = concatWavs(buffers);
-      const url = await uploadSlideAudio(combinedBuffer, jobId, 'full', creds);
-      return { url, durationMs: totalDurationMs };
-    });
-    audioUrl = res.url;
-    durationMs = res.durationMs;
-    await step.run('save-narration', () => db.updateJob(jobId, { narration_audio_url: audioUrl }));
-  }
-  const narrationDurationMs = durationMs;
 
-  // Task B: Generate Images
-  const imageUrls = await (async () => {
-    const job = await step.run('check-images-resume', () => db.getJob(jobId));
-    const existingUrls = job?.shot_image_urls || [];
-    const urls: string[] = [...existingUrls];
+      // Process in batches of 4 to stay fast and respect F5-TTS concurrency
+      const TTS_BATCH = 4;
+      for (let start = 0; start < script.shots.length; start += TTS_BATCH) {
+        const batch = script.shots.slice(start, start + TTS_BATCH);
+        const batchResults = await Promise.all(
+          batch.map(async (s: Shot, offset: number) => {
+            const idx = start + offset;
+            let text = s.spoken_text.trim();
+            if (!/[.!?]$/.test(text)) text += '.';
 
-    if (urls.length >= script.shots.length && urls.slice(0, script.shots.length).every(Boolean)) {
-      return urls.slice(0, script.shots.length);
-    }
+            const sanitized = text
+              .replace(/[‘’`]/g, "'")
+              .replace(/[“”]/g, '"')
+              .replace(/[\u2014—]/g, '... ')
+              .replace(/[^\x00-\x7F]/g, '');
 
-    const CONCURRENCY_LIMIT = 2;
-
-    for (let batchStart = 0; batchStart < script.shots.length; batchStart += CONCURRENCY_LIMIT) {
-      const batchUrls = await step.run(`generate-images-batch-${batchStart}`, async () => {
-        const creds = await getAccountCredentials(accountId);
-        const batchEnd = Math.min(batchStart + CONCURRENCY_LIMIT, script.shots.length);
-        const batch = script.shots.slice(batchStart, batchEnd);
-
-        return Promise.all(
-          batch.map(async (shot: Shot, offset: number) => {
-            const globalIndex = batchStart + offset;
-            if (urls[globalIndex]) return urls[globalIndex];
-            const rawImageBuffer = await generateImage(shot.visual_prompt, slideWidth, slideHeight);
-            return uploadSlideImage(rawImageBuffer, jobId, globalIndex, creds);
+            const ttsRes = await generateShotSpeech(sanitized, script.voiceName, idx + 1);
+            const shotUrl = await uploadSlideAudio(ttsRes.audioBuffer, jobId, String(idx), creds);
+            return { audioBuffer: ttsRes.audioBuffer, durationMs: ttsRes.durationMs, shotUrl };
           })
         );
-      });
-      batchUrls.forEach((url: string, offset: number) => { urls[batchStart + offset] = url; });
-      await step.run(`save-images-batch-${batchStart}`, () => db.updateJob(jobId, { shot_image_urls: urls }));
-    }
 
-    return urls;
-  })();
+        for (const r of batchResults) {
+          buffers.push(r.audioBuffer);
+          perShotUrls.push(r.shotUrl);
+          totalDurationMs += r.durationMs;
+        }
+      }
 
-  // Task D: Generate Thumbnail
-  const thumbnailUrl = await step.run('generate-thumbnail', async () => {
+      const combinedBuffer = concatWavs(buffers);
+      const url = await uploadSlideAudio(combinedBuffer, jobId, 'full', creds);
+      return { url, perShotUrls, durationMs: totalDurationMs };
+    });
+
+    audioUrl = res.url;
+    shotAudioUrls = res.perShotUrls;
+    durationMs = res.durationMs;
+    await step.run('save-narration', () =>
+      db.updateJob(jobId, { narration_audio_url: audioUrl, shot_audio_urls: shotAudioUrls })
+    );
+  }
+
+  const narrationDurationSec = durationMs > 0
+    ? Math.ceil(durationMs / 1000)
+    : estimatedDurationSec;
+
+  // ── Task B: Generate Slide Images (AI History Shorts only — Vox Maps uses Esri + Wikimedia)
+  const imageUrls = isVoxMaps
+    ? []
+    : await (async () => {
+        const job = await step.run('check-images-resume', () => db.getJob(jobId));
+        const existingUrls = job?.shot_image_urls || [];
+        const urls: string[] = [...existingUrls];
+
+        if (urls.length >= script.shots.length && urls.slice(0, script.shots.length).every(Boolean)) {
+          return urls.slice(0, script.shots.length);
+        }
+
+        const CONCURRENCY_LIMIT = 4;
+
+        for (let batchStart = 0; batchStart < script.shots.length; batchStart += CONCURRENCY_LIMIT) {
+          const batchUrls = await step.run(`generate-images-batch-${batchStart}`, async () => {
+            const creds = await getAccountCredentials(accountId);
+            const batchEnd = Math.min(batchStart + CONCURRENCY_LIMIT, script.shots.length);
+            const batch = script.shots.slice(batchStart, batchEnd);
+
+            return Promise.all(
+              batch.map(async (shot: Shot, offset: number) => {
+                const globalIndex = batchStart + offset;
+                if (urls[globalIndex]) return urls[globalIndex];
+                const rawImageBuffer = await generateImage(shot.visual_prompt, slideWidth, slideHeight);
+                return uploadSlideImage(rawImageBuffer, jobId, globalIndex, creds);
+              })
+            );
+          });
+          batchUrls.forEach((url: string, offset: number) => { urls[batchStart + offset] = url; });
+          await step.run(`save-images-batch-${batchStart}`, () => db.updateJob(jobId, { shot_image_urls: urls }));
+        }
+
+        return urls;
+      })();
+
+  // ── Task D: Generate Thumbnail ─────────────────────────────────────────────
+  await step.run('generate-thumbnail', async () => {
     const job = await db.getJob(jobId);
     if (job?.thumbnail_url) return job.thumbnail_url;
 
     const creds = await getAccountCredentials(accountId);
-    const thumbText = script.hook_intro
-      ? `${script.hook_intro.slice(0, 40)} — ${script.title}`
-      : script.title;
-      
+    const thumbText = script.hook_intro || script.title;
     const thumbBuffer = await generateThumbnail(thumbText, script.thumbnailPrompt, niche);
-      
+
     const url = await uploadThumbnail(thumbBuffer, jobId, creds);
     await db.updateJob(jobId, { thumbnail_url: url });
     return url;
   });
 
-  const narrationDurationSec = narrationDurationMs > 0 
-    ? Math.ceil(narrationDurationMs / 1000) 
-    : estimatedDurationSec;
+  // ── Task C: Select Background Music (History Shorts only — Vox Maps synthesizes Rhodes/marimba)
+  const musicUrl = isVoxMaps
+    ? ''
+    : await step.run('select-music', async () => {
+        const job = await db.getJob(jobId);
+        if (job?.music_url) return job.music_url;
 
-  // Task C: Select Background Music
-  const musicUrl = await step.run('select-music', async () => {
-    const job = await db.getJob(jobId);
-    if (job?.music_url) return job.music_url;
+        const creds = await getAccountCredentials(accountId);
+        const duration = Math.min(narrationDurationSec, musicDurationLimit);
+        const narrationText = script.shots.map((s: Shot) => s.spoken_text).join(' ');
 
-    const creds = await getAccountCredentials(accountId);
-    const duration = Math.min(narrationDurationSec, musicDurationLimit);
-    const narrationText = script.shots.map((s: Shot) => s.spoken_text).join(' ');
-    
-    const { buffer } = await selectMusicTrack(
-      script.title, 
-      niche, 
-      format_template as FormatTemplate, 
-      script.visual_world,
-      narrationText,
-      duration
-    );
-    
-    const url = await uploadMusicTrack(buffer, jobId, creds);
-    await db.updateJob(jobId, { music_url: url });
-    return url;
-  });
+        const { buffer } = await selectMusicTrack(
+          script.title,
+          niche,
+          format_template as FormatTemplate,
+          script.visual_world,
+          narrationText,
+          duration,
+        );
+
+        const url = await uploadMusicTrack(buffer, jobId, creds);
+        await db.updateJob(jobId, { music_url: url });
+        return url;
+      });
 
   await step.run('update-assets-ready', async () => {
     await db.updateJob(jobId, { status: 'assets_ready' });
   });
 
-  // ── Step 3: Render ───────────────────────────────────────────────────────
-  const modalRenderUrl = getModalRenderUrl();
-  const useModal = modalRenderUrl && !modalRenderUrl.includes('example-modal-url');
-
+  // ── Step 3: Render (single MODAL_RENDER_URL handles both Vox Maps & History Shorts)
   const videoUrl = await step.run('render-video', async () => {
     const job = await db.getJob(jobId);
     if (job?.video_url) return job.video_url;
-    if (!useModal) throw new Error('MODAL_RENDER_URL is not configured');
+
+    const renderEndpoint = getModalRenderUrl();
+    if (!renderEndpoint || renderEndpoint.includes('example-modal-url')) {
+      throw new Error('MODAL_RENDER_URL is not configured');
+    }
 
     const isLocalDev = process.env.INNGEST_DEV === '1' || process.env.NODE_ENV === 'development';
     const controller = new AbortController();
@@ -189,70 +211,91 @@ async function executeAssetPipeline(
     const timeout = setTimeout(() => controller.abort(), timeoutDuration);
 
     try {
-        const baseUrl = process.env.NEXTAUTH_URL 
-          || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null)
-          || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null)
-          || 'http://localhost:3000';
-        const callbackUrl = new URL('/api/webhooks/modal', baseUrl);
-        callbackUrl.searchParams.set('accountId', accountId);
-        callbackUrl.searchParams.set('skipPublish', String(skipPublish));
+      const baseUrl = process.env.NEXTAUTH_URL
+        || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null)
+        || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null)
+        || 'http://localhost:3000';
+      const callbackUrl = new URL('/api/webhooks/modal', baseUrl);
+      callbackUrl.searchParams.set('accountId', accountId);
+      callbackUrl.searchParams.set('skipPublish', String(skipPublish));
 
-        const response = await fetch(modalRenderUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+      const creds = await getAccountCredentials(accountId);
+
+      const requestBody = isVoxMaps
+        ? {
+            jobId,
+            accountId,
+            engine: 'vox-maps',
+            title: script.title,
+            vox_blueprint: script.vox_blueprint,
+            audio_url: audioUrl,
+            shot_audio_urls: shotAudioUrls,
+            callback_url: callbackUrl.toString(),
+            sync: isLocalDev,
+            cloudinary_credentials: {
+              cloud_name: creds.cloudinaryCloudName,
+              api_key: creds.cloudinaryApiKey,
+              api_secret: creds.cloudinaryApiSecret,
+            },
+          }
+        : {
             jobId,
             accountId,
             content_type: 'shorts',
             visual_world: script.visual_world,
             caption_style: getCaptionStyle(script.visual_world),
+            tempo: 1.08,
             shots: script.shots.map((shot: Shot, i: number) => ({
               image_url: imageUrls[i],
               caption_text: shot.caption_text,
               spoken_text: shot.spoken_text,
+              camera_move: shot.camera_move,
             })),
             audio_url: audioUrl,
+            shot_audio_urls: shotAudioUrls,
             music_url: musicUrl,
             callback_url: callbackUrl.toString(),
             sync: isLocalDev,
             cloudinary_credentials: {
-              cloud_name: (await getAccountCredentials(accountId)).cloudinaryCloudName,
-              api_key: (await getAccountCredentials(accountId)).cloudinaryApiKey,
-              api_secret: (await getAccountCredentials(accountId)).cloudinaryApiSecret,
-            }
-          }),
-          signal: controller.signal,
-        });
+              cloud_name: creds.cloudinaryCloudName,
+              api_key: creds.cloudinaryApiKey,
+              api_secret: creds.cloudinaryApiSecret,
+            },
+          };
 
-        clearTimeout(timeout);
+      const response = await fetch(renderEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
 
-        if (!response.ok) {
-          const errorBody = await response.text().catch(() => '');
-          const msg = `Modal returned HTTP ${response.status}: ${errorBody.slice(0, 200)}`;
-          if (response.status >= 400 && response.status < 500) throw new NonRetriableError(msg);
-          throw new Error(msg);
-        }
+      clearTimeout(timeout);
 
-        const body = await response.json();
-        if (body.error) throw new NonRetriableError(`Modal render failed: ${body.error}`);
-
-        if (body.videoUrl || body.mp4Url) {
-          const url = body.videoUrl || body.mp4Url;
-          console.log(`[Pipeline] Modal returned video immediately: ${url}`);
-          await db.updateJob(jobId, { video_url: url, status: 'assembled' });
-          return url;
-        }
-
-        console.log(`[Pipeline] Modal queued render, awaiting webhook`);
-      } catch (e: any) {
-        clearTimeout(timeout);
-        throw e;
+      if (!response.ok) {
+        const errorBody = await response.text().catch(() => '');
+        const msg = `Modal returned HTTP ${response.status}: ${errorBody.slice(0, 200)}`;
+        if (response.status >= 400 && response.status < 500) throw new NonRetriableError(msg);
+        throw new Error(msg);
       }
-    });
 
-  // When Modal returns the video URL synchronously (within the fetch timeout window)
-  // the webhook callback is never fired, so we must send the publish event here.
-  // For async renders, the webhook at /api/webhooks/modal handles this instead.
+      const body = await response.json();
+      if (body.error) throw new NonRetriableError(`Modal render failed: ${body.error}`);
+
+      if (body.videoUrl || body.mp4Url) {
+        const url = body.videoUrl || body.mp4Url;
+        console.log(`[Pipeline] Modal returned video immediately: ${url}`);
+        await db.updateJob(jobId, { video_url: url, status: 'assembled' });
+        return url;
+      }
+
+      console.log(`[Pipeline] Modal queued ${isVoxMaps ? 'Vox Maps' : 'History Shorts'} render, awaiting webhook`);
+    } catch (e: any) {
+      clearTimeout(timeout);
+      throw e;
+    }
+  });
+
   if (videoUrl && !skipPublish) {
     await step.sendEvent('trigger-publish', {
       name: 'slideshow/publish',
@@ -260,7 +303,6 @@ async function executeAssetPipeline(
     });
     console.log(`[Pipeline] Sync Modal render — triggered publish for job ${jobId}`);
   }
-
 }
 
 export const publishVideo = inngest.createFunction(
@@ -284,16 +326,11 @@ export const publishVideo = inngest.createFunction(
           console.error(`[CRITICAL] Failed to update job failure status or cleanup: ${dbErr.message}`);
         }
       }
-    }
+    },
   },
   async ({ step, event }) => {
     const accountId: string = event.data.accountId;
     const jobId: string = event.data.jobId;
-
-    // if (process.env.INNGEST_DEV === '1') {
-    //   console.log('[Pipeline] Skipping publish — INNGEST_DEV is set');
-    //   return;
-    // }
 
     const job = await db.getJob(jobId);
     if (!job) throw new NonRetriableError(`Job not found: ${jobId}`);
@@ -307,7 +344,7 @@ export const publishVideo = inngest.createFunction(
 
     await step.run('publish', async () => {
       const creds = await getAccountCredentials(accountId);
-      
+
       let thumbBuffer: Buffer = Buffer.alloc(0);
       if (job.thumbnail_url) {
         for (let t = 0; t < 3; t++) {
@@ -325,8 +362,8 @@ export const publishVideo = inngest.createFunction(
         console.warn(`[Pipeline] Thumbnail fetch failed or empty for job ${jobId}. Proceeding with default video frame.`);
       }
 
-      const labelAsSynthetic = Math.random() < 0.5;
       const script = typeof job.script === 'string' ? JSON.parse(job.script) : job.script;
+      const labelAsSynthetic = script?.engine !== 'vox-maps';
       const result = await uploadToYouTube(job.video_url, thumbBuffer, script, creds, labelAsSynthetic);
 
       await query(
@@ -344,18 +381,16 @@ export const publishVideo = inngest.createFunction(
         await recordPublishedVideo({
           topicId: topicRes.rows[0].id,
           youtubeId: result.youtubeVideoId,
-          aestheticId: profile.aestheticId,
+          aestheticId: script?.visual_world || profile.aestheticId,
           format: job.format_template,
-          qualityScore: 7,
+          qualityScore: 8,
         });
       }
 
       await db.updateJob(jobId, { status: 'published', youtube_video_id: result.youtubeVideoId });
-      
-      // Clean up intermediate assets after successful publish to save Cloudinary storage
       await cleanupJobArtifacts(jobId, creds);
     });
-  }
+  },
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -366,7 +401,7 @@ export const generateShort = inngest.createFunction(
   {
     id: 'generate-short',
     retries: 1,
-    timeouts: { finish: '20m' },
+    timeouts: { finish: '25m' },
     concurrency: { key: 'event.data.accountId', limit: 1 },
     triggers: [{ event: 'slideshow/trigger' }],
     onFailure: async ({ error, event }) => {
@@ -374,9 +409,6 @@ export const generateShort = inngest.createFunction(
       const accountId = (event as any)?.data?.event?.data?.accountId;
       const explicitJobId = (event as any)?.data?.event?.data?.jobId;
       try {
-        // If we have an explicit jobId (from manual triggers), use it directly.
-        // Otherwise, query for the most recent pending job for this account to
-        // avoid races when multiple runs exist concurrently for the same account.
         let job;
         if (explicitJobId) {
           job = await db.getJob(explicitJobId);
@@ -397,14 +429,13 @@ export const generateShort = inngest.createFunction(
       } catch (dbErr: any) {
         console.error(`[CRITICAL] Failed to update job failure status or cleanup: ${dbErr.message}`);
       }
-    }
+    },
   },
   async ({ step, event }) => {
     const accountId: string = event.data.accountId;
     const explicitJobId: string | undefined = event.data.jobId;
     const skipPublish: boolean = event.data.skipPublish === true;
 
-    // ── Step 1: Script + GPU warmup (parallel) ────────────────────────────────────
     const generateScriptTask = async () => {
       const jobToResume = await step.run('check-resume', async () => {
         const job = explicitJobId ? await db.getJob(explicitJobId) : await db.getIncompleteJob(accountId);
@@ -422,39 +453,59 @@ export const generateShort = inngest.createFunction(
         }
         return null;
       });
-      
+
       if (jobToResume && !jobToResume.reusePending && jobToResume.script) {
-        return { script: jobToResume.script, jobId: jobToResume.id, format_template: jobToResume.format_template, niche: jobToResume.niche, variant: jobToResume.variant ?? 'A', topic: jobToResume.topic };
+        return {
+          script: jobToResume.script,
+          jobId: jobToResume.id,
+          format_template: jobToResume.format_template,
+          niche: jobToResume.niche,
+          variant: jobToResume.variant ?? 'A',
+          topic: jobToResume.topic,
+        };
       }
 
       const niche = ACCOUNT_NICHE[accountId] ?? NICHES[Math.floor(Math.random() * NICHES.length)];
       const variant = Math.random() < 0.5 ? 'A' : 'B';
-      
+
       const jobId: string = await step.run('create-job', async () => {
         if (explicitJobId) return explicitJobId;
         if (jobToResume?.reusePending && jobToResume.id) return jobToResume.id;
-        return await db.createJob({ account_id: accountId, topic: 'Generating Script...', niche, format_template: 'pending', script: null, status: 'pending', variant });
+        return await db.createJob({
+          account_id: accountId,
+          topic: 'Generating Script...',
+          niche,
+          format_template: 'pending',
+          script: null,
+          status: 'pending',
+          variant,
+        });
       });
-      
+
       const { script, topic, formatTemplate: chosenFormat } = await generateScript(step, niche, accountId);
-      
-      await step.run('update-job', () => 
+
+      await step.run('update-job', () =>
         db.updateJob(jobId, { topic, format_template: chosenFormat, script, status: 'script_ready' })
       );
-      
+
       return { script, jobId, format_template: chosenFormat, niche, variant, topic };
     };
 
     const scriptResult = await generateScriptTask();
 
     await executeAssetPipeline(
-      step, accountId, scriptResult.jobId, scriptResult.script, scriptResult.format_template, 
-      scriptResult.niche, scriptResult.topic, skipPublish, scriptResult.variant
+      step,
+      accountId,
+      scriptResult.jobId,
+      scriptResult.script,
+      scriptResult.format_template,
+      scriptResult.niche,
+      scriptResult.topic,
+      skipPublish,
+      scriptResult.variant,
     );
-  }
+  },
 );
-
-
 
 export const channelScheduler = inngest.createFunction(
   {
@@ -507,7 +558,7 @@ export const channelScheduler = inngest.createFunction(
       }
     }
     return { accountsTriggered: triggeredAccountId ? 1 : 0, accountsSkipped: skipped };
-  }
+  },
 );
 
 export const syncAnalyticsCron = inngest.createFunction(
@@ -521,5 +572,5 @@ export const syncAnalyticsCron = inngest.createFunction(
   },
   async () => {
     await syncAnalytics();
-  }
+  },
 );

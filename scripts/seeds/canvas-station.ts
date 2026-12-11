@@ -1,58 +1,58 @@
 import type { SeedTopic } from "../seed-data.js";
 
 export const canvasStation: [string, string, SeedTopic[]] = [
-  "The Case File",
+  "History Shorts: Secret Operations",
   "canvas_station",
   [
     {
-      title: "The Typo That Stopped a $1 Billion Hack #Shorts",
+      title: "The Typo That Stopped A Billion Dollar Heist 🏦",
       research_context:
-        "In February 2016, hackers compromised the Bangladesh Central Bank and stole credentials to issue 35 fraudulent SWIFT transfer requests totaling $951 Million to the Federal Reserve Bank of New York. Four transfers totaling $81 Million cleared to Philippine casinos, but a fifth transfer of $20 Million was flagged when the hackers misspelled 'foundation' as 'fandation'. A German routing bank clerk spotted the typo, alerting authorities and halting the remaining $850 Million in transfers.",
+        "In February 2016, hackers breached Bangladesh Bank and fired 35 fraudulent SWIFT transfers totaling $951 million toward the Federal Reserve Bank of New York. Four transfers worth $81 million cleared into Manila casinos. On the fifth instruction for $20 million to a Sri Lankan NGO, the hackers misspelled 'foundation' as 'fandation'. Routing clerks in Frankfurt spotted the single typo and froze the remaining $850 million before it left the system. Source: https://en.wikipedia.org/wiki/Bangladesh_Bank_robbery",
     },
     {
-      title: "The 8 Lines of Code That Lost $440M in 45 Mins #Shorts",
+      title: "The Wooden Gift That Bugged An Embassy 🪵",
       research_context:
-        "On August 1, 2012, financial trading firm Knight Capital deployed new software to its servers for the NYSE market opening. However, an engineer forgot to copy the update to one of the eight servers, leaving dead test code active. When trading opened at 9:30 AM, that rogue server began buying high and selling low at machine speed, executing 4 million executions in 154 stocks. By the time engineers finally shut down the system 45 minutes later, Knight Capital had lost $440 Million, leading to its emergency buyout.",
+        "In 1945, Soviet schoolchildren presented the US Ambassador in Moscow with a hand-carved wooden plaque of the Great Seal of the United States. The ambassador hung it right behind his office desk for seven years. Inside the wood sat 'The Thing' — a passive listening bug invented by Leon Theremin with zero batteries and zero wires. Only when Soviet radio operators beamed a specific microwave frequency from across the street did the hidden metal diaphragm resonate and transmit every classified conversation inside. Source: https://en.wikipedia.org/wiki/The_Thing_(listening_device)",
     },
     {
-      title: "Cicada 3301: The Internet's Deepest Mystery #Shorts",
+      title: "The Pigeon That Saved Two Hundred Soldiers 🕊️",
       research_context:
-        "On January 4, 2012, a mysterious image appeared on internet forums: 'Hello. We are looking for highly intelligent individuals. To find them, we have devised a test.' What followed was the most complex cryptographic scavenger hunt in history. Clues were hidden in steganography, Maya numerology, medieval poetry, and physical fliers taped to telephone poles in Paris, Sydney, and Seoul. A handful of solvers reportedly reached the end, but the identity and purpose of the organization behind Cicada 3301 remains completely unknown.",
+        "In October 1918 in the Argonne Forest, nearly 200 American soldiers of the 'Lost Battalion' were pinned down by German troops and accidentally shelled by their own friendly artillery. Every runner was shot. Their commander strapped a tiny message capsule to a homing pigeon named Cher Ami. Released under heavy fire, the pigeon was shot through the breast, lost an eye, and had a leg blown off hanging by a tendon — yet flew 25 miles in 25 minutes to deliver the exact coordinates and stop the shelling. Source: https://en.wikipedia.org/wiki/Cher_Ami",
     },
     {
-      title: "The Rocket That Exploded Over a 64-Bit Variable #Shorts",
+      title: "The Fake Corpse That Fooled Hitler 🧳",
       research_context:
-        "On June 4, 1996, the European Space Agency launched the $370 Million Ariane 5 rocket on its maiden voyage from French Guiana. Exactly 37 seconds after launch, the rocket veered off course, broke apart, and self-destructed. The post-mortem revealed that code reused from the older Ariane 4 attempted to cram a 64-bit floating-point number representing horizontal velocity into a 16-bit signed integer. The resulting arithmetic overflow caused both primary and backup flight computers to crash simultaneously.",
+        "In April 1943, British intelligence dressed the body of a deceased Welsh tramp in a Royal Marine officer's uniform, chained a briefcase of fake invasion plans to his wrist, and dropped him off the coast of Spain. Named 'Major William Martin', the fabricated officer carried love letters, theater stubs, and a personal memo hinting the Allies would invade Sardinia instead of Sicily. German intelligence intercepted the briefcase, fell completely for the decoy, and shifted Panzer divisions away from Sicily weeks before the real landings. Source: https://en.wikipedia.org/wiki/Operation_Mincemeat",
     },
     {
-      title: "The Ghost Radio Station in a Russian Swamp #Shorts",
+      title: "The Radio That Never Stopped Broadcasting 📻",
       research_context:
-        "Since at least 1973, a shortwave radio transmitter broadcasting on 4625 kHz has emitted a monotonous, repeating buzz tone 25 times per minute, 24 hours a day. Known worldwide as 'The Buzzer' (UVB-76), the transmission originates from a swamp outside Saint Petersburg, Russia. On rare occasions, the buzzer stops and a live Russian voice reads out mysterious code names and numbers like 'MDZhB 76 497 SMIRNYJ'. Despite decades of monitoring, its military or nuclear purpose remains officially unacknowledged.",
+        "Since the late 1970s, a mysterious shortwave radio station on 4625 kHz — nicknamed 'The Buzzer' or UVB-76 — has broadcast a monotonous 25-tones-per-minute buzz day and night from Russian military territory. On rare occasions, the buzzing stops and a calm Russian voice reads cryptic strings of names and numbers before the tone resumes. Decades after the Cold War ended, nobody outside Russian defense circles knows its full purpose, yet the signal still pulses right now. Source: https://en.wikipedia.org/wiki/UVB-76",
     },
     {
-      title: "The Student Who Crashed 10% of the Internet in 1988 #Shorts",
+      title: "The Claw Ship Built To Lift A Sunken Sub 🚢",
       research_context:
-        "In November 1988, 23-year-old Cornell graduate student Robert Tappan Morris wanted to gauge the size of the fledgling internet. He wrote a 99-line self-replicating program designed to spread quietly across UNIX systems. However, a fatal design flaw instructed the worm to re-infect machines regardless of whether they were already carrying it. Within hours, thousands of computers at MIT, Harvard, NASA, and the Pentagon bogged down in endless CPU loops and crashed, leading to the creation of the world's first cyber emergency response team (CERT).",
+        "In 1968, a Soviet ballistic missile submarine sank three miles deep in the Pacific Ocean, beyond the reach of any known salvage rig. To steal its nuclear codes and missiles secretly, the CIA hired billionaire Howard Hughes to build a 618-foot ship disguised as a deep-sea manganese mining vessel: the Glomar Explorer. In 1974, engineers lowered a giant mechanical claw 16,500 feet on steel pipes and hauled part of the Soviet sub off the ocean floor in complete secrecy. Source: https://en.wikipedia.org/wiki/Project_Azorian",
     },
     {
-      title: "The $300 Billion Cost of a 2-Digit Shortcut #Shorts",
+      title: "The Rubber Army That Protected London 🎈",
       research_context:
-        "In the early decades of computing when memory was measured in kilobytes, programmers saved storage by recording years as two digits instead of four (e.g., '85' for 1985). As the millennium approached, governments and corporations realized computers worldwide would interpret '00' as the year 1900, threatening to collapse banking systems, nuclear power plants, and flight scheduling. A frantic global sprint of software audits and rewrites cost over $300 Billion—preventing the catastrophe so successfully that the public mistakenly believed the threat was a hoax.",
+        "Weeks before D-Day in 1944, the Allied Ghost Army deployed inflatable rubber Sherman tanks, wooden artillery barrels, and canvas landing craft along the coast of southeastern England, backed by loudspeakers blasting tank engine recordings and fake radio chatter. German reconnaissance planes photographed the decoy army from above, convincing Hitler's high command that General Patton's main invasion would hit Calais instead of Normandy. Source: https://en.wikipedia.org/wiki/Operation_Fortitude",
     },
     {
-      title: "Stuxnet: The World's First Digital Weapon #Shorts",
+      title: "The Woman Who Mapped The First Computer Bug 🐛",
       research_context:
-        "In 2010, computer security researchers uncovered a 500-kilobyte piece of malware called Stuxnet that behaved unlike anything seen before. It bypassed security using four zero-day vulnerabilities, specifically targeting Siemens industrial programmable logic controllers (PLCs). The worm covertly spun Iranian uranium enrichment centrifuges at dangerously high speeds while simultaneously playing back normal sensor readings to the control room monitors, destroying over 1,000 centrifuges without firing a single bullet.",
+        "In September 1947 at Harvard University, Navy engineers running the giant Mark II electromechanical calculator saw the machine suddenly fail on a routine calculation. Tracing the clicking relay panels inside the cabinet, operators pulled out a real two-inch moth trapped inside Relay #70. Rear Admiral Grace Hopper's team taped the flattened insect straight into the machine's official logbook with the note: 'First actual case of bug being found' — immortalizing the word 'debugging' in computing forever. Source: https://en.wikipedia.org/wiki/Grace_Hopper",
     },
     {
-      title: "The Hacker Who Tricked His Way to Freedom #Shorts",
+      title: "The Blind Mathematician Who Broke Naval Codes 🔢",
       research_context:
-        "Kevin Mitnick was once the most wanted computer fugitive in America, hunted by the FBI for breaking into systems at Motorola, Nokia, and Sun Microsystems. Mitnick rarely used brute-force code; his primary weapon was social engineering. He would call telecommunication technicians, impersonate system administrators using internal company jargon, and convince employees to give him passwords and source code voluntarily. His 1995 capture led to federal solitary confinement because prosecutors convinced the judge he could 'whistle nuclear codes into a payphone.'",
+        "During World War II, British codebreakers at Bletchley Park raced against time to crack German Enigma traffic, which reset its cipher settings every midnight. Polish mathematicians Marian Rejewski, Jerzy Rozycki, and Henryk Zygalski had already cracked early Enigma models in 1932 using permutation group theory and perforated paper sheets, then handed their working replicas to Britain weeks before Germany invaded Poland — giving Alan Turing's team the blueprint that shortened the war. Source: https://en.wikipedia.org/wiki/Marian_Rejewski",
     },
     {
-      title: "The Satellite That Woke Up After 46 Years #Shorts",
+      title: "The Forgotten Satellite That Woke Up Twice 🛰️",
       research_context:
-        "In 1965, the Massachusetts Institute of Technology built and launched the LES-1 satellite to test military communications. An orbital insertion motor failure sent the satellite tumbling into a useless, uncontrolled orbit, and its transmitter went completely silent in 1967. Forty-six years later in 2013, an amateur radio astronomer in the UK picked up a strange, rhythmic pulsing on 237 MHz. LES-1's solar panels had slowly recharged its dead batteries after nearly five decades of tumbling in deep space.",
+        "In 1967, the US Air Force launched experimental communications satellite LES-1, which tumbled out of orbit and went silent in 1967 after its batteries died. Forty-six years later in 2013, amateur radio operators noticed a ghostly warbling tone on 237 MHz every four seconds. Sunlight hitting the dead satellite's solar panels bypassed the rotted battery circuit, making the forgotten spacecraft spin and whisper from space every time it cleared Earth's shadow. Source: https://en.wikipedia.org/wiki/LES-1",
     },
   ],
 ];

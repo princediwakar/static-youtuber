@@ -66,6 +66,11 @@ python3 -m modal deploy modal/render.py
 python3 -m modal deploy modal/tts.py
 ```
 
+## Refresh topic seeds (retire stale unused topics)
+```
+npx tsx scripts/seed-topics.ts --retire-old
+```
+
 ## Build
 ```
 npm run build

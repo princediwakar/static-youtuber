@@ -1,114 +1,41 @@
-# Final Channel Roster & Content Strategy
+# Overhauled Channel Roster & Content Strategy
 
-Five channels, each locked to a distinct audience, emotional register, and niche — built to avoid the redundancy that killed the original four (three of which were variations on "a hidden system is rigged against you," which is now explicitly penalized by YouTube's Anti-Repetitive Content AI and Information Gain filter).
-
----
-
-## 1. Trade Wealth
-**Audience:** Electricians, HVAC contractors, welders, mechanics who own their business — high income, zero wealth content built for them.
-**Positioning:** Forensic, story-driven money content. One real deal, one real decision, per video. No contempt for the viewer's choices.
-**Register:** Insider respect, competence.
-**Pillars:** Equipment financing decisions · trade-specific tax/business structure · pricing labor correctly · solo-to-crew scaling math · exit/retirement planning.
-**Format notes:** Retains the wealth-editorial visual language (currency macro, redaction motifs) but every script needs a named decision and a real number — argument-as-lecture is what killed the original.
-
-| Format | Topic |
-|---|---|
-| Short | The $40K equipment lease decision that builds or breaks a small HVAC business |
-| Short | Why most electricians underprice their first year — the real hourly math |
-| Long | One contractor's real numbers: solo operator to a 4-man crew |
-| Short | S-corp vs. LLC for a trade business — the actual dollar difference |
-| Short | The truck-vs-financing decision nobody explains to new contractors |
-| Long | How a plumbing business owner built a $2M exit in 12 years |
-| Short | Why "cash business" habits quietly cap what a trade business is worth |
-| Short | The insurance mistake that ends small contracting businesses |
-| Long | Apprentice to owner: the real financial turning points in a trade career |
-| Short | What a bank actually checks before financing a contractor's second truck |
+Five distinct channels powered by two proven, zero-slop visual & narrative engines (`finn-vox-maps` and `ai-history-shorts`). Built to eliminate the visual fatigue, B2B lecture tone, and static-slideshow drop-off that killed viewership.
 
 ---
 
-## 2. The Case File
-**Audience:** True-crime / archival-mystery viewers who want production quality above typical slideshow-narration channels.
-**Positioning:** Serialized reconstructions from real primary sources — letters, transcripts, declassified files. No "here's what this means for today" moralizing tacked on.
-**Register:** Tension, procedural mystery.
-**Pillars:** Single-episode reconstructions · multi-part "cases" spanning several episodes · evidence-board visual reveals.
-**Format notes — important:** This channel can't run on the same pre-seeded-title model as the others. Each topic below is a **placeholder format**, not a verified event — before any of these enter production, they need a real, sourced document attached (the actual letter, transcript, or file), or they need to be swapped for topics you've already verified. This is the one channel where topic curation is a research task, not a title-writing task.
+## Engine Split
 
-| Format | Topic (illustrative — needs real source before production) |
-|---|---|
-| Long, Ep. 1 | The memo that predicted a company's collapse years early |
-| Short | The letter written hours before an outcome that changed everything |
-| Long, Ep. 1 | The court transcript nobody read before the verdict |
-| Short | The signature that was forged — and went uncaught for decades |
-| Long | The ledger that exposed a fraud |
-| Short | The last entry before a disappearance that was never solved |
-| Long | Meeting minutes that contradict the official story |
-| Short | The evidence that sat in an archive for decades before anyone connected it |
-| Long, Ep. 1 | The telegram that triggered a financial panic |
-| Short | The document that was declassified decades after it stopped mattering |
+| Channel (`account_id`) | Engine | Niche Focus | Visual & Audio Signature | Duration & Pacing |
+|---|---|---|---|---|
+| **Canvas Center** (`canvas_center`) | **Vox Maps** (`finn-vox-maps`) | Geopolitics, Chokepoints, Borders, Infrastructure & Resource Maps | 3D tilted Esri `World_Imagery`, `World_Shaded_Relief` ivory paper atlas, Wikimedia Commons archival photo split-screens, kinetic word highlight boxes, glowing routes, climax typography; 102 BPM Rhodes/marimba minor-9th bed + paper/tick/boom foley; calm American narrator (`1.13x`) | **30–40s** (65–95 words, 6–8 dynamic WebGL/photo cuts every 2.5–5.5s) |
+| **Canvas Area** (`canvas_area`) | **AI History Shorts** (`ai-history-shorts`) | Obscure Historical Cons, Forged Documents & Audacious Heists | Bold graphic cel-shaded 2D painted animation (`history-painted-2d`), consistent cast bible, dynamic camera push/pan/drift, 2-word `#F4C430` mustard-yellow centered low captions; calm British narrator (`1.08x`); subtle documentary music bed (`-14.5 LUFS`) | **75–95s** (220–250 words, 26–32 rapid cuts every 1.5–3s) |
+| **Canvas Base** (`canvas_base`) | **AI History Shorts** (`ai-history-shorts`) | Impossible True Survival & Wartime Animal/Human Heroes | Same `history-painted-2d` cel-shaded world, 2-word `#F4C430` captions, `1.08x` British narrator | **75–95s** (220–250 words, 26–32 cuts) |
+| **Canvas Station** (`canvas_station`) | **AI History Shorts** (`ai-history-shorts`) | Secret Operations, Cold War Espionage & Forgotten Inventions | Same `history-painted-2d` cel-shaded world, 2-word `#F4C430` captions, `1.08x` British narrator | **75–95s** (220–250 words, 26–32 cuts) |
+| **The Clinic Playbook** (`clinic_playbook`) | **AI History Shorts** (`ai-history-shorts`) | Bizarre True Medical History & Shocking Historical Surgeries | Same `history-painted-2d` cel-shaded world (strict PG-13, zero gore), 2-word `#F4C430` captions, `1.08x` British narrator | **75–95s** (220–250 words, 26–32 cuts) |
 
 ---
 
-## 3. Second Act
-**Audience:** People rebuilding after bankruptcy, divorce, addiction recovery, or business failure.
-**Positioning:** Dignified, real-numbers rebuilding content — the emotional register (hope, agency) most underused in this space right now.
-**Register:** Hope without saccharine, real numbers without exploitation.
-**Pillars:** Rebuilding credit/finances at the principle level · returning to income after major disruption · early-recovery financial stability · single-income restart after divorce.
-**Care notes:** Keep specific legal/financial/clinical advice out of scripts — principles and frameworks only, with a "talk to a professional for your specifics" beat built in. Addiction and divorce content should never use real identifiable individuals' hardship without their explicit consent; default to composite framing or willing, credited profiles only.
+## Mandatory Format Rules
 
-| Format | Topic |
-|---|---|
-| Short | The first 90 days after bankruptcy — what rebuilds credit vs. what's a myth |
-| Long | One year after: how income actually recovers after a business collapse |
-| Short | Why starting over at 45 has real financial advantages nobody talks about |
-| Short | The real cost — and real payoff — of rebuilding solo after divorce |
-| Long | What the first year of financial stability looks like after early recovery |
-| Short | The credit-rebuild timeline, realistically, not the myth version |
-| Short | Why the second business usually outperforms the first |
-| Long | Restarting a career after a decade out of the workforce — the real path |
-| Short | The one habit that separates people who actually rebuild from those who stall |
-| Short | What nobody tells you about the emotional cost of a financial restart |
+### `finn-vox-maps` (`canvas_center`)
+1. **Calm journalistic tone**: Zero YouTube hype, zero exclamation marks.
+2. **5 Authentic Vox Modes**:
+   - Mode A: 3D tilted satellite + shallow DoF tilt-shift + glowing border + `0.0px` projected pins
+   - Mode B: Printed-atlas ivory paper cartography + Esri `World_Shaded_Relief` multiply hillshade + tilted black-strip labels
+   - Mode C: Wikimedia Commons archival photo split-screen + word-by-word kinetic highlight boxes
+   - Mode D: Desaturated monochrome relief + crisp `2.6px` glowing white routes + timed city pins
+   - Mode E: Massive editorial climax typography (`$10 trillion`) over crimson-washed satellite zoom
+3. **Anti-slop cartography**: Wide bleed padding (`+8°` to `+15°`) on every bounding box so steep 3D camera pitch never exposes a sky edge or tile seam; `2048×2048` power-of-two WebGL textures; local HTTP server during Chromium WebGL capture.
+4. **Audio**: `atempo=1.13`, `highpass=f=75`, `+2.2dB` presence at `3.2kHz`, `2.5:1` compression, `-15 LUFS`, `silencedetect` + Whisper word alignment, 102 BPM Rhodes/marimba minor-9th bed + beat-synced paper flips, pin ticks, and climax sub-boom.
 
----
-
-## 4. YouTube Automation *(kept — product confirmed real)*
-**Audience:** Creators, educators, and small teams drowning in manual upload/metadata work.
-**Positioning:** Confrontational efficiency content pitching the actual bulk-uploader tool.
-**Register:** Confrontational, technical, ROI-driven.
-**Pillars:** Time-cost of manual metadata · batch upload demos · automation comparisons · creator burnout from admin work.
-
-| Format | Topic |
-|---|---|
-| Short | You're wasting 6 hours a week just writing YouTube titles |
-| Short | The metadata mistake quietly costing creators reach |
-| Long | I uploaded 50 Shorts in 10 minutes — here's exactly how |
-| Short | Why manual playlist organization is killing your session data |
-| Short | The real time-cost of uploading one video vs. one batch |
-| Long | Batch uploading, start to finish: full workflow breakdown |
-| Short | Auto-generated titles vs. hand-written — the retention data |
-| Short | The folder-structure trick that saves educators hours per course |
-| Long | What changes in your analytics after switching to batch publishing |
-| Short | 3 automation mistakes that get channels flagged, and how to avoid them |
-
----
-
-## 5. Clinic Builders
-**Audience arc:** Aspiring clinic owner → early-stage owner → growth-stage owner → multi-specialty owner.
-**Positioning:** The business education doctors never got in med school. A software platform shows up as the tool behind the fix, not the subject of the video.
-**Register:** Empowering, competence-building — deliberately the opposite emotional register from the other four.
-**Pillars:** Starting Up · Running Smart · Growing the Core Specialty · Adding Specialties / Scaling.
-**Care note:** Any topic touching licensing, registration, or compliance gets a human review pass before production — these vary by state and the pipeline can't research live.
-
-| Format | Pillar | Topic |
-|---|---|---|
-| Short | Starting Up | 3 numbers to check before signing a clinic lease |
-| Short | Starting Up | The first hire most new clinic owners get wrong |
-| Long, Ep. 1 | Starting Up | Opening a Clinic: The Lease |
-| Short | Running Smart | Why your no-show rate is higher than it should be |
-| Short | Running Smart | The billing habit quietly costing clinics thousands a month |
-| Long | Running Smart | The daily system behind a clinic that runs without chaos |
-| Short | Growing | When to raise your consultation fee — the real signal to watch |
-| Short | Growing | The referral system that grows a specialty without ad spend |
-| Long | Adding Specialties | How a solo GP practice becomes a 3-doctor clinic |
-| Short | Adding Specialties | The partnership question every growing clinic faces |
-
----
+### `ai-history-shorts` (`canvas_area`, `canvas_base`, `canvas_station`, `clinic_playbook`)
+1. **The 3 Story Checks**: (1) 100% true and backed by Wikipedia/archive, (2) almost nobody knows it, (3) one visual moment sounds impossible at second 0.
+2. **Fact-checking**: Never invent facts. Prefix any debated/legendary claim with `"They say"`.
+3. **Second-0 mid-action drop-in**: Start mid-scene on the impossible visual beat with zero intro, zero title card, zero preamble.
+4. **Pacing**: 220–250 words, present tense, short punchy sentences (7–9 words avg), 26–32 shots changing every 1.5–3s with dynamic camera motion.
+5. **Second-15 curiosity beat**: Sharp question or reveal pivot around words 35–50.
+6. **Hold the hero's name**: Introduce roughly 1/3 in (words 65–85), and **never name the hero in the title**.
+7. **Hard-stop ending**: One line of irony or modern tie-in, ending dead within 1s of last word (zero outro, zero CTA).
+8. **Title formula**: 5–8 words, Title Case, one emoji at the end, hero unnamed (e.g., `"The Bear Who Fought In World War II 🐻"`).
+9. **Captions**: Whole-card **2-word captions**, mustard yellow `#F4C430`, black stroke `#111111` width `6`, heavy geometric sans-serif `fontSize: 76` on `1080×1920`, centered horizontally and positioned low (~80% down).

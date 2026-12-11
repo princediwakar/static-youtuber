@@ -1,71 +1,55 @@
 // Path: lib/musicSelector.ts
+import fs from 'fs';
+import path from 'path';
 import { getAceStepBgmUrl, ACE_STEP_API_KEY } from './constants';
 import type { FormatTemplate } from './constants';
 
-const FETCH_TIMEOUT_MS = 8 * 60 * 1000; // 8 min — covers 300s long-form audio; shorts never exceeds 60s
+const FETCH_TIMEOUT_MS = 8 * 60 * 1000;
 
 const NICHE_MUSIC_PROMPTS: Record<string, Partial<Record<FormatTemplate, string[]>>> = {
-  'Anti-Status Wealth': {
-    RAPID_FIRE: [
-      'dark synthwave, driving sub-bass, tense, aggressive, cynical, corporate thriller, 105bpm',
-      'minimalist electronic, cold analog synths, ticking clock percussion, ruthless, 100bpm',
-    ],
-    SLOW_BURN: [
-      'dark ambient drone, sparse piano, ominous, investigative, cold and precise, 75bpm',
-    ],
-    THE_LIST: [
-      'driving synth bass, tense arpeggios, building intensity, aggressive, cynical, 100bpm',
+  'Vox Map Explainers': {
+    VOX_EXPLAINER: [
+      'warm editorial documentary underscore, Rhodes electric piano minor 9th chords, subtle marimba pulse, gentle brush percussion, restrained journalistic mood, no vocals, 102bpm',
     ],
   },
-  'Weaponized History': {
-    RAPID_FIRE: [
-      'heavy industrial percussion, dark orchestral stabs, aggressive, cinematic, terrifying, 110bpm',
-      'driving war drums, low brass swells, intense, unrelenting, apocalyptic, 105bpm',
-    ],
-    SLOW_BURN: [
-      'dark cinematic ambient, low drones, distant thunder, eerie, foreboding, slow build, 70bpm',
-    ],
-    THE_LIST: [
-      'cinematic tension, heavy strings, urgent percussion, aggressive, epic, 95bpm',
+  'History Shorts: Scandals & Cons': {
+    HISTORY_STORY: [
+      'quiet cinematic documentary instrumental bed, muted piano, soft pizzicato strings, restrained intrigue, subtle tension, sits quietly under speech, no vocals, no loud drops, 86bpm',
     ],
   },
-  'Behavioral Friction': {
-    RAPID_FIRE: [
-      'industrial techno, distorted bass, aggressive, relentless, psychological tension, 115bpm',
-      'dark electronic, frantic arpeggio, intense, driving beat, uncomfortable, 110bpm',
-    ],
-    SLOW_BURN: [
-      'eerie ambient, high pitched drone, sparse metallic hits, psychological horror, 65bpm',
-    ],
-    THE_LIST: [
-      'tense electronic, driving mechanical rhythm, aggressive, biological, urgent, 105bpm',
+  'History Shorts: Impossible Survival': {
+    HISTORY_STORY: [
+      'quiet cinematic documentary instrumental bed, warm acoustic strings, soft felt piano, subtle atmospheric pulse, hopeful restraint, sits quietly under speech, no vocals, 84bpm',
     ],
   },
-  'System Reverse-Engineering': {
-    RAPID_FIRE: [
-      'frantic electronic, glitchy percussion, tense, paranoid, driving, cyberpunk, 120bpm',
-      'fast synth sequence, intense bass pulse, hacking, urgent, aggressive, 115bpm',
+  'History Shorts: Secret Operations': {
+    HISTORY_STORY: [
+      'quiet espionage documentary instrumental bed, muted analog pulse, soft low strings, subtle ticking texture, restrained tension, sits quietly under speech, no vocals, 90bpm',
     ],
-    SLOW_BURN: [
-      'paranoid ambient, subtle digital glitches, low hum, investigative, eerie, 75bpm',
+  },
+  'History Shorts: Medical Oddities': {
+    HISTORY_STORY: [
+      'quiet historical documentary instrumental bed, soft chamber strings, subtle felt piano, curious understated tension, sits quietly under speech, no vocals, 82bpm',
     ],
-    THE_LIST: [
-      'driving cybernetic rhythm, aggressive synth, tense, methodical, exposing, 105bpm',
+  },
+  'The Case File': {
+    HISTORY_STORY: [
+      'quiet cinematic documentary instrumental bed, muted felt piano, soft strings, subtle tension, sits quietly under speech, no vocals, 86bpm',
     ],
   },
 };
 
 const GENERIC_PROMPTS: string[] = [
-  'ambient electronic, atmospheric pads, subtle rhythm, cinematic, neutral mood, 80bpm',
-  'cinematic ambient, soft strings, gentle percussion, broad appeal, balanced, 85bpm',
+  'quiet cinematic documentary instrumental bed, soft felt piano and muted strings, subtle rhythm, sits quietly under speech, no vocals, 85bpm',
+  'warm editorial instrumental underscore, gentle Rhodes chords, subtle pulse, restrained documentary mood, no vocals, 92bpm',
 ];
 
 function pickMusicPrompt(niche: string, formatTemplate: FormatTemplate, title: string, visualWorld: string, narrationText: string): string {
   const nicheMap = NICHE_MUSIC_PROMPTS[niche];
-  const prompts = nicheMap?.[formatTemplate] ?? GENERIC_PROMPTS;
+  const prompts = nicheMap?.[formatTemplate] ?? Object.values(nicheMap ?? {})[0] ?? GENERIC_PROMPTS;
   const base = prompts[Math.floor(Math.random() * prompts.length)];
-  const narrationSnippet = narrationText.split(/\s+/).slice(0, 20).join(' ');
-  const fullPrompt = `${base} — underscore: ${title}, visual style: ${visualWorld}, feeling: ${narrationSnippet}`;
+  const narrationSnippet = narrationText.split(/\s+/).slice(0, 18).join(' ');
+  const fullPrompt = `${base} — underscore for: ${title}, visual world: ${visualWorld}, mood: ${narrationSnippet}`;
   return fullPrompt.length > 950 ? fullPrompt.slice(0, 950) + '...' : fullPrompt;
 }
 
@@ -106,15 +90,12 @@ async function generateWithAceStep(prompt: string, duration: number): Promise<Bu
   }
 }
 
-import fs from 'fs';
-import path from 'path';
-
 function getFallbackMusic(formatTemplate: FormatTemplate): Buffer {
   const assetsDir = path.join(process.cwd(), 'assets', 'music');
-  let filename = 'tension-01.mp3';
-  if (formatTemplate === 'SLOW_BURN') {
-    filename = 'ambient-01.mp3';
-  } else if (formatTemplate === 'THE_LIST') {
+  let filename = 'ambient-01.mp3';
+  if (formatTemplate === 'RAPID_FIRE') {
+    filename = 'tension-01.mp3';
+  } else if (formatTemplate === 'VOX_EXPLAINER' || formatTemplate === 'THE_LIST') {
     filename = 'focus-01.mp3';
   }
   const fullPath = path.join(assetsDir, filename);
@@ -122,7 +103,6 @@ function getFallbackMusic(formatTemplate: FormatTemplate): Buffer {
     console.log(`[MusicSelector] Loaded bundled fallback BGM: ${filename}`);
     return fs.readFileSync(fullPath);
   }
-  // Try any .mp3 in directory
   const files = fs.readdirSync(assetsDir).filter(f => f.endsWith('.mp3'));
   if (files.length > 0) {
     return fs.readFileSync(path.join(assetsDir, files[0]));
@@ -140,6 +120,7 @@ export async function selectMusicTrack(
 ): Promise<{ buffer: Buffer; filename: string; title: string }> {
   const aceStepBgmUrl = getAceStepBgmUrl();
   const prompt = pickMusicPrompt(niche, formatTemplate, scriptTitle, visualWorld, narrationText);
+  // Allow up to 110s for 75-105s AI History Shorts (ACE-Step supports up to 300s)
   const duration = Math.max(30, Math.min(durationSeconds, 300));
 
   if (aceStepBgmUrl && !aceStepBgmUrl.includes('example-modal-url')) {

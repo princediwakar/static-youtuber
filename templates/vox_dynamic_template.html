@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Vox Studio Dynamic · WebGL 3D Satellite + Hillshade Atlas + Archival Splits</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px; height: 1920px; overflow: hidden;
+      background: #0d1217;
+      font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    body.landscape, body.landscape .stage, body.landscape #glCanvas, body.landscape #paperCanvas {
+      width: 1920px; height: 1080px;
+    }
+    .stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #0c1015; }
+    #glCanvas, #paperCanvas {
+      position: absolute; inset: 0; width: 1080px; height: 1920px; display: block;
+    }
+    #paperCanvas { display: none; z-index: 5; }
+    #glCanvas { z-index: 4; }
+
+    /* Shallow Depth-of-Field Tilt-Shift Blur */
+    .dof-top, .dof-bot {
+      position: absolute; left: 0; right: 0; pointer-events: none; z-index: 12; opacity: 0;
+    }
+    .dof-top {
+      top: 0; height: 340px;
+      backdrop-filter: blur(6.5px); -webkit-backdrop-filter: blur(6.5px);
+      mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 44%, rgba(0,0,0,0) 100%);
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.6) 44%, rgba(0,0,0,0) 100%);
+    }
+    .dof-bot {
+      bottom: 0; height: 320px;
+      backdrop-filter: blur(5.5px); -webkit-backdrop-filter: blur(5.5px);
+      mask-image: linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0.55) 38%, rgba(0,0,0,0) 100%);
+      -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0.55) 38%, rgba(0,0,0,0) 100%);
+    }
+
+    .wash { position: absolute; inset: 0; pointer-events: none; z-index: 14; opacity: 0; }
+    .vignette {
+      position: absolute; inset: 0; pointer-events: none; z-index: 16;
+      background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 56%, rgba(8,10,14,0.44) 100%);
+    }
+    .grain {
+      position: absolute; inset: 0; pointer-events: none; z-index: 17; opacity: 0.055;
+      background-image: radial-gradient(rgba(255,255,255,0.6) 0.75px, transparent 0);
+      background-size: 3px 3px; mix-blend-mode: overlay;
+    }
+
+    /* 0.0px WebGL-Locked Upright Standing Vox Pins */
+    #pinsLayer { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
+    .vox-pin {
+      position: absolute;
+      display: flex; flex-direction: column; align-items: center;
+      filter: drop-shadow(0 10px 16px rgba(0,0,0,0.58));
+      will-change: transform, opacity;
+    }
+    .vox-pin-icon { margin-bottom: -4px; }
+    .vox-pin-pill {
+      background: #4d67ba; color: #ffffff;
+      font-weight: 700; font-size: 24px; letter-spacing: 0.015em;
+      padding: 6px 18px; border-radius: 4px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.45); white-space: nowrap;
+    }
+    .vox-pin-pill.red { background: #c53636; }
+    .vox-pin-pill.dark { background: #191d24; border: 1.5px solid rgba(255,255,255,0.28); }
+    .vox-pin-pill.amber { background: #f5d142; color: #14161a; font-weight: 800; }
+    .vox-pin-stem { width: 2px; height: 14px; background: #ffffff; box-shadow: 0 0 6px rgba(255,255,255,0.9); }
+    .vox-pin-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #ffffff; border: 2px solid #fb923c;
+      box-shadow: 0 0 10px rgba(251,146,60,0.95);
+    }
+
+    /* Mode C: Vox Archival Split-Screen (9:16 stacked portrait; 16:9 side-by-side) */
+    .vox-split {
+      position: absolute; inset: 0; z-index: 24;
+      display: flex; flex-direction: column; justify-content: center;
+      padding: 130px 64px 200px; gap: 52px;
+      opacity: 0; pointer-events: none;
+    }
+    body.landscape .vox-split {
+      flex-direction: row; align-items: center;
+      padding: 0 88px; gap: 68px;
+    }
+    .photo-frame {
+      width: 100%; height: 610px;
+      border: 6px solid #f4f1ea;
+      box-shadow: 0 28px 72px rgba(0,0,0,0.58);
+      overflow: hidden; position: relative; background: #0e1116;
+      flex-shrink: 0;
+    }
+    body.landscape .photo-frame {
+      flex: 0 0 920px; width: auto; height: 590px;
+    }
+    .photo-frame img {
+      width: 100%; height: 100%; object-fit: cover; display: block;
+      will-change: transform;
+    }
+    .photo-cap {
+      position: absolute; left: 18px; bottom: 18px;
+      background: rgba(16,18,22,0.86); color: #f4f1ea;
+      font-size: 16px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      padding: 7px 14px; border-left: 4px solid #f5d142;
+      max-width: calc(100% - 36px);
+    }
+    .split-copy {
+      font-size: 56px; font-weight: 700; line-height: 1.18; letter-spacing: -0.025em;
+      color: #f9f6f0; text-shadow: 0 4px 18px rgba(0,0,0,0.38);
+    }
+    body.landscape .split-copy { flex: 1; font-size: 64px; line-height: 1.13; }
+    .kw { display: inline-block; margin-right: 12px; opacity: 0; transform: translateY(10px); }
+    .kbox {
+      display: inline-block; background: #f6f2e8; color: #b52b27;
+      padding: 2px 14px 5px; margin: 3px 10px 3px 0;
+      border-radius: 3px; box-shadow: 0 6px 18px rgba(0,0,0,0.28);
+      opacity: 0; transform: translateY(10px);
+    }
+    .kbox.dark { background: #f6f2e8; color: #161b24; }
+    .kbig {
+      display: inline-block; font-size: 112px; font-weight: 900; line-height: 0.94; letter-spacing: -0.04em;
+      background: #f6f2e8; color: #b52b27;
+      padding: 8px 22px; margin: 10px 0 12px; border-radius: 3px;
+      box-shadow: 0 14px 36px rgba(0,0,0,0.38);
+      opacity: 0; transform: scale(0.88);
+    }
+
+    /* Mode D: Monochrome Corridor Serif Title */
+    .corridor-title {
+      position: absolute; top: 140px; left: 50%; transform: translateX(-50%);
+      width: 90%; text-align: center;
+      z-index: 25; font-family: Georgia, "Times New Roman", serif;
+      font-style: italic; font-weight: 700; font-size: 52px;
+      color: #f5f2eb; letter-spacing: 0.01em;
+      text-shadow: 0 6px 26px rgba(0,0,0,0.85);
+      opacity: 0;
+    }
+    body.landscape .corridor-title { top: 64px; font-size: 56px; }
+
+    /* Mode E: Climax Editorial Stat */
+    .climax-wrap {
+      position: absolute; inset: 0; z-index: 26;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 0 56px; text-align: center;
+      pointer-events: none; opacity: 0;
+    }
+    .climax-src {
+      position: absolute; top: 90px; left: 48px; right: 48px; z-index: 26;
+      font-size: 18px; font-weight: 600; color: rgba(246,242,232,0.78);
+      text-shadow: 0 2px 8px rgba(0,0,0,0.75); opacity: 0;
+    }
+    .climax-top {
+      background: #f6f2e8; color: #b52b27;
+      font-size: 30px; font-weight: 800; padding: 6px 18px; margin-bottom: 18px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45); opacity: 0;
+    }
+    .climax-giant {
+      font-size: 152px; font-weight: 900; letter-spacing: -0.045em; line-height: 0.94;
+      color: #ffffff;
+      text-shadow: 0 18px 54px rgba(0,0,0,0.72), 0 4px 14px rgba(0,0,0,0.55);
+      opacity: 0; transform: scale(0.92);
+    }
+    body.landscape .climax-giant { font-size: 218px; }
+    .climax-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 14px; margin-top: 24px; }
+    .climax-sub {
+      background: #f6f2e8; color: #161b24;
+      font-size: 28px; font-weight: 800; padding: 8px 18px;
+      box-shadow: 0 10px 26px rgba(0,0,0,0.45); opacity: 0;
+    }
+    .climax-red {
+      background: #c53636; color: #ffffff;
+      font-size: 30px; font-weight: 800; padding: 8px 22px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.5); opacity: 0;
+    }
+
+    /* Bottom Subtitle Pill for Map Modes A, B, D */
+    .vox-caption-bar {
+      position: absolute; left: 72px; right: 72px; bottom: 260px;
+      z-index: 28; text-align: center; pointer-events: none;
+      opacity: 0;
+    }
+    body.landscape .vox-caption-bar { bottom: 72px; left: 160px; right: 160px; }
+    .vox-caption-pill {
+      display: inline-block;
+      background: rgba(14, 18, 24, 0.84);
+      color: #f9f6f0;
+      border-bottom: 3px solid #f5d142;
+      font-size: 38px; font-weight: 700; line-height: 1.25;
+      padding: 12px 24px; border-radius: 4px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <canvas id="glCanvas" width="1080" height="1920"></canvas>
+    <canvas id="paperCanvas" width="1080" height="1920"></canvas>
+    <div class="dof-top" id="dofTop"></div>
+    <div class="dof-bot" id="dofBot"></div>
+    <div class="wash" id="wash"></div>
+    <div class="vignette" id="vig"></div>
+    <div class="grain"></div>
+    <div id="pinsLayer"></div>
+
+    <div class="vox-split" id="splitWrap">
+      <div class="photo-frame">
+        <img id="splitImg" src="" />
+        <div class="photo-cap" id="splitCap"></div>
+      </div>
+      <div class="split-copy" id="splitCopy"></div>
+    </div>
+
+    <div class="corridor-title" id="corridorTitle"></div>
+    <div class="climax-src" id="climaxSrc"></div>
+    <div class="climax-wrap" id="climaxWrap">
+      <div class="climax-top" id="climaxTop"></div>
+      <div class="climax-giant" id="climaxGiant"></div>
+      <div class="climax-row">
+        <div class="climax-sub" id="climaxSub"></div>
+        <div class="climax-red" id="climaxRed"></div>
+      </div>
+    </div>
+
+    <div class="vox-caption-bar" id="voxCapBar">
+      <span class="vox-caption-pill" id="voxCapPill"></span>
+    </div>
+  </div>
+
+  <script src="./assets/three.min.js"></script>
+  <script src="./assets/world_data.js"></script>
+  <script src="./assets/sat_meta.js"></script>
+  <script src="./assets/vox_config.js"></script>
+  <script>
+    const CFG = window.VOX_CONFIG;
+    const W = CFG.width || 1080;
+    const H = CFG.height || 1920;
+    if (W > H) document.body.classList.add("landscape");
+
+    const glCanvas = document.getElementById("glCanvas");
+    const paperCanvas = document.getElementById("paperCanvas");
+    glCanvas.width = W; glCanvas.height = H;
+    paperCanvas.width = W; paperCanvas.height = H;
+
+    const clamp = (v, a=0, b=1) => Math.max(a, Math.min(b, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const invLerp = (a, b, v) => clamp((v - a) / Math.max(1e-6, b - a));
+    const easeOut = (t) => 1 - Math.pow(1 - clamp(t), 3);
+    const easeInOut = (t) => { t = clamp(t); return t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2; };
+
+    // Load all map & archival images
+    const imgs = {};
+    const imgSpecs = [];
+    Object.entries(window.SAT_META_V3 || {}).forEach(([k, meta]) => imgSpecs.push([k, meta.file]));
+    Object.entries(CFG.archival_files || {}).forEach(([k, file]) => imgSpecs.push(["arch_" + k, file]));
+
+    window.__ASSETS_READY = Promise.all(imgSpecs.map(([k, src]) => new Promise((res) => {
+      const im = new Image();
+      im.onload = () => { imgs[k] = im; res(); };
+      im.onerror = () => { console.warn("Image failed:", src); res(); };
+      im.src = src;
+    })));
+
+    // Three.js WebGL Engine (Strict Power-of-Two 2048x2048 + 16x Anisotropy + 0.0px Pin Locking)
+    const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(W, H, false);
+    renderer.setPixelRatio(1);
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1118);
+    const camera = new THREE.PerspectiveCamera(W > H ? 36 : 46, W / H, 0.1, 200);
+
+    const TEX_W = 2048, TEX_H = 2048;
+    const mapTexCanvas = document.createElement("canvas");
+    mapTexCanvas.width = TEX_W; mapTexCanvas.height = TEX_H;
+    const mctx = mapTexCanvas.getContext("2d");
+
+    const mapTexture = new THREE.CanvasTexture(mapTexCanvas);
+    mapTexture.anisotropy = Math.min(16, maxAniso);
+    mapTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    mapTexture.magFilter = THREE.LinearFilter;
+
+    const PLANE_W = 32, PLANE_H = 24;
+    const earthPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(PLANE_W, PLANE_H),
+      new THREE.MeshBasicMaterial({ map: mapTexture })
+    );
+    earthPlane.rotation.x = -Math.PI / 2;
+    scene.add(earthPlane);
+
+    function lonLatToTileF(lon, lat, z) {
+      const n = Math.pow(2, z);
+      const x = (lon + 180) / 360 * n;
+      const latR = clamp(lat, -82, 82) * Math.PI / 180;
+      const y = (1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2 * n;
+      return [x, y];
+    }
+    function llToMetaPx(meta, lon, lat) {
+      let L = lon;
+      if (meta.x1 > meta.n && L < 0) L += 360;
+      const [tx, ty] = lonLatToTileF(L, lat, meta.z);
+      return [(tx - meta.x0) * 256, (ty - meta.y0) * 256];
+    }
+
+    function paintSatPlane(key, filterCss="none") {
+      const meta = window.SAT_META_V3[key] || Object.values(window.SAT_META_V3)[0];
+      const im = imgs[key] || Object.values(imgs)[0];
+      const planeH = PLANE_W * (meta.h / meta.w);
+      earthPlane.scale.set(1, planeH / PLANE_H, 1);
+      mctx.save();
+      mctx.filter = filterCss;
+      if (im) mctx.drawImage(im, 0, 0, TEX_W, TEX_H);
+      mctx.restore();
+      const llToTex = (lon, lat) => {
+        const [px, py] = llToMetaPx(meta, lon, lat);
+        return [px * (TEX_W / meta.w), py * (TEX_H / meta.h)];
+      };
+      const llToWorld = (lon, lat) => {
+        const [u, v] = llToTex(lon, lat);
+        const wx = ((u / TEX_W) - 0.5) * PLANE_W;
+        const wz = ((v / TEX_H) - 0.5) * planeH;
+        return new THREE.Vector3(wx, 0, wz);
+      };
+      return { meta, llToTex, llToWorld };
+    }
+
+    function worldToScreen(vec3) {
+      const v = vec3.clone().project(camera);
+      return [(v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H];
+    }
+
+    function drawCrispRoute(ctx, pts, progress, glowColor, coreColor, coreW=2.8, glowW=10, dashed=false) {
+      if (!pts || pts.length < 2 || progress <= 0.01) return;
+      const maxIdx = (pts.length - 1) * clamp(progress);
+      const full = Math.floor(maxIdx), frac = maxIdx - full;
+      const trace = () => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i <= full; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        if (full < pts.length - 1 && frac > 0) {
+          ctx.lineTo(lerp(pts[full][0], pts[full+1][0], frac), lerp(pts[full][1], pts[full+1][1], frac));
+        }
+      };
+      ctx.save();
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      if (dashed) ctx.setLineDash([12, 9]);
+      ctx.shadowColor = glowColor; ctx.shadowBlur = glowW * 1.8;
+      ctx.strokeStyle = glowColor; ctx.lineWidth = coreW * 2.1; ctx.globalAlpha = 0.6;
+      trace(); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = coreColor; ctx.lineWidth = coreW; ctx.globalAlpha = 1.0;
+      trace(); ctx.stroke();
+      ctx.restore();
+    }
+
+    const ICONS = {
+      fab: `<svg width="62" height="50" viewBox="0 0 68 54" fill="none"><path d="M8 20L20 12H48L60 20V48H8V20Z" fill="#f7f4ec" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/><path d="M8 20L20 12H48L60 20V48H8V20Z" fill="#e6e0d3" stroke="#18202c" stroke-width="2"/><rect x="14" y="24" width="12" height="10" fill="#4d67ba"/><rect x="28" y="24" width="12" height="10" fill="#4d67ba"/><rect x="42" y="24" width="12" height="10" fill="#f5d142"/><rect x="20" y="9" width="28" height="3" fill="#c53636"/></svg>`,
+      chip: `<svg width="46" height="46" viewBox="0 0 48 48" fill="none"><rect x="10" y="10" width="28" height="28" rx="4" fill="#18202c" stroke="#ffffff" stroke-width="4.5"/><rect x="17" y="17" width="14" height="14" rx="2" fill="#f5d142"/></svg>`,
+      city: `<svg width="44" height="40" viewBox="0 0 46 42" fill="none"><path d="M7 16H17V6H31V18H40V39H7V16Z" fill="#ffffff" stroke="#ffffff" stroke-width="4.5" stroke-linejoin="round"/><rect x="7" y="16" width="11" height="23" fill="#e5dfd2" stroke="#18202c" stroke-width="1.8"/><rect x="18" y="6" width="13" height="33" fill="#f8f6f0" stroke="#18202c" stroke-width="1.8"/><rect x="31" y="18" width="9" height="21" fill="#d8d1c2" stroke="#18202c" stroke-width="1.8"/></svg>`,
+      oil: `<svg width="46" height="46" viewBox="0 0 48 48" fill="none"><rect x="12" y="10" width="24" height="30" rx="3" fill="#c53636" stroke="#ffffff" stroke-width="4"/><line x1="12" y1="20" x2="36" y2="20" stroke="#f5d142" stroke-width="3"/><line x1="12" y1="30" x2="36" y2="30" stroke="#f5d142" stroke-width="3"/></svg>`,
+      ship: `<svg width="56" height="40" viewBox="0 0 56 40" fill="none"><path d="M6 24L12 34H44L50 24H6Z" fill="#191d24" stroke="#ffffff" stroke-width="3.5"/><rect x="14" y="14" width="12" height="10" fill="#c53636"/><rect x="28" y="16" width="12" height="8" fill="#4d67ba"/></svg>`,
+    };
+
+    const pinsLayer = document.getElementById("pinsLayer");
+    function setPins(list) {
+      pinsLayer.innerHTML = list.map(p => {
+        if (p.alpha <= 0.01) return "";
+        const sc = (p.scale || 1) * (0.88 + 0.12 * easeOut(p.alpha));
+        const svg = p.icon && ICONS[p.icon] ? ICONS[p.icon] : "";
+        return `<div class="vox-pin" style="left:${p.x.toFixed(1)}px;top:${(p.y + 4.5).toFixed(1)}px;opacity:${p.alpha.toFixed(3)};transform:translate(-50%,-100%) scale(${sc.toFixed(3)})">
+          ${svg ? `<div class="vox-pin-icon">${svg}</div>` : ""}
+          <div class="vox-pin-pill ${p.cls || ""}">${p.label}</div>
+          <div class="vox-pin-stem"></div>
+          <div class="vox-pin-dot"></div>
+        </div>`;
+      }).join("");
+    }
+
+    const pctx = paperCanvas.getContext("2d");
+    const paperFeats = (window.WORLD_GEO || []).map(f => ({
+      name: f.n,
+      polys: (f.t === "Polygon" ? [f.c] : f.c).map(poly => poly.map(ring => ring.map(([lon, lat]) => [lon, lat])))
+    }));
+
+    function drawPaperLabel(ctx, x, y, text, angleDeg, alpha, scale=1) {
+      if (alpha <= 0.01) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, y); ctx.rotate(angleDeg * Math.PI / 180); ctx.scale(scale, scale);
+      ctx.font = "900 40px 'Helvetica Neue', Helvetica, Arial, sans-serif";
+      const tw = ctx.measureText(text).width;
+      const padX = 18, bh = 52;
+      ctx.shadowColor = "rgba(0,0,0,0.22)"; ctx.shadowBlur = 12; ctx.shadowOffsetY = 5;
+      ctx.fillStyle = "#17181c";
+      ctx.fillRect(-tw/2 - padX, -bh/2, tw + padX*2, bh);
+      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+      ctx.fillStyle = "#f7f4ec"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(text, 0, 2);
+      ctx.restore();
+    }
+
+    const dofTop = document.getElementById("dofTop");
+    const dofBot = document.getElementById("dofBot");
+    const wash = document.getElementById("wash");
+    const vig = document.getElementById("vig");
+    const splitWrap = document.getElementById("splitWrap");
+    const splitImg = document.getElementById("splitImg");
+    const splitCap = document.getElementById("splitCap");
+    const splitCopy = document.getElementById("splitCopy");
+    const corridorTitle = document.getElementById("corridorTitle");
+    const climaxWrap = document.getElementById("climaxWrap");
+    const climaxSrc = document.getElementById("climaxSrc");
+    const climaxTop = document.getElementById("climaxTop");
+    const climaxGiant = document.getElementById("climaxGiant");
+    const climaxSub = document.getElementById("climaxSub");
+    const climaxRed = document.getElementById("climaxRed");
+    const voxCapBar = document.getElementById("voxCapBar");
+    const voxCapPill = document.getElementById("voxCapPill");
+
+    let activeSplitBeatId = -1;
+    function setupSplitDOM(beat) {
+      if (activeSplitBeatId === beat.id) return;
+      activeSplitBeatId = beat.id;
+      const file = (CFG.archival_files && CFG.archival_files[beat.archival_key]) || Object.values(CFG.archival_files || {})[0] || "";
+      if (file) splitImg.src = file;
+      splitCap.textContent = (beat.archival_caption || CFG.title || "DOCUMENTARY ARCHIVE").toUpperCase();
+
+      const hlSet = new Set((beat.highlight_tokens || []).map(s => s.toLowerCase()));
+      const words = (beat.caption_text || "").split(/\s+/).filter(Boolean);
+      const isDark = beat.wash_theme === "slate";
+      let html = "";
+      if (beat.big_stat) {
+        html += `<div class="kbig" id="splitBig">${beat.big_stat}</div><br/>`;
+      }
+      words.forEach((w, idx) => {
+        const clean = w.toLowerCase().replace(/[^a-z0-9%$]/g, "");
+        const isHl = hlSet.has(w.toLowerCase()) || hlSet.has(clean) || /\d+%|\$\d+/.test(w);
+        const cls = isHl ? (isDark ? "kbox dark" : "kbox") : "kw";
+        html += `<span class="${cls}" id="sw_${idx}">${w}</span>`;
+      });
+      splitCopy.innerHTML = html;
+    }
+
+    function getMapCenter(meta) {
+      // Approximate center from tile bounds
+      const cxTile = (meta.x0 + meta.x1) / 2;
+      const cyTile = (meta.y0 + meta.y1) / 2;
+      const lon = (cxTile / meta.n) * 360 - 180;
+      const n = Math.PI - 2 * Math.PI * (cyTile / meta.n);
+      const lat = 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+      return [lon, lat];
+    }
+
+    window.renderAtTime = function(t) {
+      paperCanvas.style.display = "none";
+      glCanvas.style.display = "block";
+      dofTop.style.opacity = 0; dofBot.style.opacity = 0;
+      wash.style.opacity = 0; vig.style.opacity = 1;
+      splitWrap.style.opacity = 0;
+      corridorTitle.style.opacity = 0;
+      climaxWrap.style.opacity = 0; climaxSrc.style.opacity = 0;
+      voxCapBar.style.opacity = 0;
+      setPins([]);
+
+      const beats = CFG.beats || [];
+      let beat = beats[beats.length - 1];
+      for (let i = 0; i < beats.length; i++) {
+        if (t < beats[i].end) { beat = beats[i]; break; }
+      }
+      const p = invLerp(beat.start, beat.end, t);
+      const dur = Math.max(0.5, beat.end - beat.start);
+      const mapKey = beat.map_key || Object.keys(window.SAT_META_V3)[0];
+
+      if (beat.mode === "B_PAPER_ATLAS") {
+        glCanvas.style.display = "none";
+        paperCanvas.style.display = "block";
+        vig.style.opacity = 0.22;
+        pctx.fillStyle = "#d9e3eb";
+        pctx.fillRect(0, 0, W, H);
+
+        const rKey = beat.relief_key || Object.keys(window.SAT_META_V3).find(k => k.includes("relief")) || mapKey;
+        const metaR = window.SAT_META_V3[rKey] || Object.values(window.SAT_META_V3)[0];
+        const fallbackCenter = getMapCenter(metaR);
+        const cLon = beat.center ? beat.center[0] : fallbackCenter[0];
+        const cLat = beat.center ? beat.center[1] : fallbackCenter[1];
+        const camLon = lerp(cLon - 2.0, cLon + 0.8, easeInOut(p));
+        const camLat = lerp(cLat + 1.5, cLat, easeInOut(p));
+        const zoom = lerp(1.05, 1.85, easeInOut(p));
+
+        const [rcx, rcy] = llToMetaPx(metaR, camLon, camLat);
+        const toPaper = (lon, lat) => {
+          const [px, py] = llToMetaPx(metaR, lon, lat);
+          return [W / 2 + (px - rcx) * zoom, H / 2 + (py - rcy) * zoom];
+        };
+
+        const hlMap = new Map();
+        (beat.highlight_countries || []).forEach((c, idx) => hlMap.set(c.name.toLowerCase(), { ...c, idx }));
+
+        for (const feat of paperFeats) {
+          pctx.beginPath();
+          for (const poly of feat.polys) {
+            for (const ring of poly) {
+              if (ring.length < 3) continue;
+              const [x0, y0] = toPaper(ring[0][0], ring[0][1]);
+              pctx.moveTo(x0, y0);
+              for (let i = 1; i < ring.length; i++) {
+                const [xi, yi] = toPaper(ring[i][0], ring[i][1]);
+                pctx.lineTo(xi, yi);
+              }
+              pctx.closePath();
+            }
+          }
+          pctx.fillStyle = "#f2efe7";
+          pctx.fill();
+          const hl = hlMap.get(feat.name.toLowerCase());
+          if (hl) {
+            const appear = easeOut(invLerp(hl.idx * 0.22, hl.idx * 0.22 + 0.25, p));
+            if (appear > 0.01) {
+              pctx.save(); pctx.globalAlpha = appear; pctx.fillStyle = hl.color || "#c96c4c"; pctx.fill(); pctx.restore();
+            }
+          }
+        }
+
+        const reliefImg = imgs[rKey];
+        if (reliefImg) {
+          pctx.save();
+          pctx.globalCompositeOperation = "multiply";
+          pctx.globalAlpha = 0.34;
+          pctx.translate(W / 2, H / 2);
+          pctx.scale(zoom, zoom);
+          pctx.translate(-rcx, -rcy);
+          pctx.drawImage(reliefImg, 0, 0);
+          pctx.restore();
+        }
+
+        for (const feat of paperFeats) {
+          const isHl = hlMap.has(feat.name.toLowerCase());
+          pctx.beginPath();
+          for (const poly of feat.polys) {
+            for (const ring of poly) {
+              if (ring.length < 3) continue;
+              const [x0, y0] = toPaper(ring[0][0], ring[0][1]);
+              pctx.moveTo(x0, y0);
+              for (let i = 1; i < ring.length; i++) {
+                const [xi, yi] = toPaper(ring[i][0], ring[i][1]);
+                pctx.lineTo(xi, yi);
+              }
+              pctx.closePath();
+            }
+          }
+          pctx.strokeStyle = isHl ? "#242424" : "#9aa3ac";
+          pctx.lineWidth = isHl ? 2.2 : 0.9;
+          pctx.stroke();
+        }
+
+        (beat.highlight_countries || []).forEach((c, idx) => {
+          if (!c.label_pos) return;
+          const appear = easeOut(invLerp(idx * 0.22, idx * 0.22 + 0.25, p));
+          const [lx, ly] = toPaper(c.label_pos[0], c.label_pos[1]);
+          drawPaperLabel(pctx, lx, ly, (c.label || c.name).toUpperCase(), c.angle || -3, appear, 0.95);
+        });
+
+        voxCapPill.textContent = beat.caption_text;
+        voxCapBar.style.opacity = easeOut(invLerp(0.0, 0.12, p));
+      }
+
+      else if (beat.mode === "C_ARCHIVAL_SPLIT") {
+        const { meta, llToWorld } = paintSatPlane(mapKey, "grayscale(1) contrast(1.25) brightness(0.62)");
+        mapTexture.needsUpdate = true;
+        const c = beat.center || getMapCenter(meta);
+        const target = llToWorld(c[0], c[1]);
+        camera.position.set(target.x + lerp(-0.6, 0.6, p), 9.0, target.z + 5.5);
+        camera.lookAt(target.x, 0, target.z);
+        renderer.render(scene, camera);
+
+        wash.style.background = beat.wash_theme === "slate"
+          ? "linear-gradient(135deg, rgba(16,22,30,0.72), rgba(11,15,21,0.86))"
+          : "linear-gradient(120deg, rgba(145,42,36,0.78), rgba(95,24,22,0.88))";
+        wash.style.opacity = 1;
+        setupSplitDOM(beat);
+        splitWrap.style.opacity = 1;
+        splitImg.style.transform = `scale(${lerp(1.02, 1.11, p)})`;
+
+        if (beat.big_stat) {
+          const bigEl = document.getElementById("splitBig");
+          if (bigEl) {
+            const ba = easeOut(invLerp(0.12, 0.28, p));
+            bigEl.style.opacity = ba;
+            bigEl.style.transform = `scale(${lerp(0.86, 1.0, ba)})`;
+          }
+        }
+        const words = (beat.caption_text || "").split(/\s+/).filter(Boolean);
+        const wordTimes = beat.word_times || [];
+        words.forEach((_, idx) => {
+          const el = document.getElementById(`sw_${idx}`);
+          if (!el) return;
+          const wt = wordTimes[idx] !== undefined ? wordTimes[idx] : lerp(beat.start + 0.05, beat.end - 0.35, idx / Math.max(1, words.length));
+          const a = easeOut(invLerp(wt, wt + 0.18, t));
+          el.style.opacity = a;
+          el.style.transform = `translateY(${lerp(10, 0, a)}px)`;
+        });
+      }
+
+      else if (beat.mode === "D_CORRIDOR_ROUTES") {
+        const { meta, llToTex, llToWorld } = paintSatPlane(mapKey, "grayscale(0.92) contrast(1.28) brightness(0.74)");
+        const origin = beat.origin || { lon: (beat.center || getMapCenter(meta))[0], lat: (beat.center || getMapCenter(meta))[1], label: "Origin" };
+        const [ox, oy] = llToTex(origin.lon, origin.lat);
+        const routes = beat.routes || [];
+
+        routes.forEach((r, idx) => {
+          const [dx, dy] = llToTex(r.to[0], r.to[1]);
+          const ctrlX = (ox + dx) / 2;
+          const ctrlY = (oy + dy) / 2 + (r.curve_y || -65);
+          const sFrac = r.start_frac ?? (0.08 + idx * 0.18);
+          const eFrac = r.arrive_frac ?? Math.min(0.88, sFrac + 0.32);
+          const rp = easeOut(invLerp(sFrac, eFrac, p));
+          if (rp > 0.01) {
+            const pts = [];
+            for (let i = 0; i <= 48; i++) {
+              const u = i / 48;
+              pts.push([
+                (1-u)*(1-u)*ox + 2*(1-u)*u*ctrlX + u*u*dx,
+                (1-u)*(1-u)*oy + 2*(1-u)*u*ctrlY + u*u*dy
+              ]);
+            }
+            drawCrispRoute(mctx, pts, rp, "rgba(255,255,255,0.85)", "#ffffff", 2.6, 8, false);
+          }
+        });
+        mapTexture.needsUpdate = true;
+
+        const c = beat.center || getMapCenter(meta);
+        const target = llToWorld(c[0], c[1]);
+        const dist = lerp(beat.zoom_start || 12.5, beat.zoom_end || 10.5, easeInOut(p));
+        camera.position.set(target.x, dist * 1.15, target.z + dist * 0.45);
+        camera.lookAt(target.x, 0, target.z);
+        renderer.render(scene, camera);
+
+        corridorTitle.textContent = beat.corridor_title || CFG.title;
+        corridorTitle.style.opacity = easeOut(invLerp(0.02, 0.18, p));
+
+        const pins = [];
+        const [opx, opy] = worldToScreen(llToWorld(origin.lon, origin.lat));
+        pins.push({ x: opx, y: opy, label: origin.label, cls: "dark", alpha: 1 });
+        routes.forEach((r, idx) => {
+          const aFrac = r.arrive_frac ?? Math.min(0.88, 0.40 + idx * 0.18);
+          const a = easeOut(invLerp(aFrac - 0.05, aFrac + 0.12, p));
+          if (a > 0.01) {
+            const [px, py] = worldToScreen(llToWorld(r.to[0], r.to[1]));
+            pins.push({ x: px, y: py, label: r.label, cls: r.style || "", icon: r.icon || "city", alpha: a });
+          }
+        });
+        setPins(pins);
+        voxCapPill.textContent = beat.caption_text;
+        voxCapBar.style.opacity = easeOut(invLerp(0.0, 0.12, p));
+      }
+
+      else if (beat.mode === "E_CLIMAX_STAT") {
+        const { meta, llToTex, llToWorld } = paintSatPlane(mapKey, "saturate(0.75) contrast(1.2) brightness(0.68)");
+        const c = beat.climax_ring_center || beat.center || getMapCenter(meta);
+        const [tx, ty] = llToTex(c[0], c[1]);
+        mctx.save();
+        mctx.strokeStyle = "#f43f5e"; mctx.shadowColor = "#e11d48"; mctx.shadowBlur = 28;
+        mctx.lineWidth = 6.5; mctx.setLineDash([20, 12]);
+        mctx.beginPath(); mctx.arc(tx, ty, 190 + Math.sin(p * 4) * 8, 0, Math.PI * 2);
+        mctx.stroke(); mctx.restore();
+        mapTexture.needsUpdate = true;
+
+        const target = llToWorld(c[0], c[1]);
+        camera.position.set(target.x + lerp(-0.4, 0.3, p), lerp(5.8, 4.4, easeInOut(p)), target.z + lerp(6.6, 5.2, easeInOut(p)));
+        camera.lookAt(target.x, 0, target.z);
+        renderer.render(scene, camera);
+
+        dofTop.style.opacity = 0.85; dofBot.style.opacity = 0.85;
+        wash.style.background = "radial-gradient(ellipse at 50% 50%, rgba(145,26,34,0.36), rgba(14,10,14,0.68))";
+        wash.style.opacity = 1;
+
+        climaxWrap.style.opacity = 1;
+        climaxSrc.textContent = beat.climax_source || "";
+        climaxSrc.style.opacity = beat.climax_source ? easeOut(invLerp(0.0, 0.15, p)) : 0;
+        climaxTop.textContent = beat.climax_top_tag || "";
+        climaxTop.style.opacity = beat.climax_top_tag ? easeOut(invLerp(0.0, 0.15, p)) : 0;
+        climaxGiant.textContent = beat.climax_number || "";
+        const ga = easeOut(invLerp(0.0, 0.16, p));
+        climaxGiant.style.opacity = ga;
+        climaxGiant.style.transform = `scale(${lerp(0.88, 1.0, ga)})`;
+        climaxSub.textContent = beat.climax_sub || "";
+        climaxSub.style.opacity = beat.climax_sub ? easeOut(invLerp(0.24, 0.40, p)) : 0;
+        climaxRed.textContent = beat.climax_red || "";
+        climaxRed.style.opacity = beat.climax_red ? easeOut(invLerp(0.50, 0.68, p)) : 0;
+      }
+
+      else {
+        // Mode A: 3D Tilted Satellite + Shallow Depth-of-Field
+        const { meta, llToTex, llToWorld } = paintSatPlane(mapKey);
+        if (beat.median_line && beat.median_line.length >= 2) {
+          const lineP = easeOut(invLerp(0.25, 0.72, p));
+          const pts = beat.median_line.map(([lo, la]) => llToTex(lo, la));
+          drawCrispRoute(mctx, pts, lineP, "#f97316", "#fffbeb", 4.0, 14, false);
+        }
+        mapTexture.needsUpdate = true;
+
+        const c = beat.center || getMapCenter(meta);
+        const target = llToWorld(c[0], c[1]);
+        const dist = lerp(beat.zoom_start || 8.0, beat.zoom_end || 5.4, easeInOut(p));
+        const elev = dist * 0.60;
+        camera.position.set(target.x + lerp(-0.9, 0.4, easeInOut(p)), elev, target.z + dist);
+        camera.lookAt(target.x, 0, target.z);
+        renderer.render(scene, camera);
+
+        dofTop.style.opacity = 1; dofBot.style.opacity = 1;
+        const pins = (beat.pins || []).map((pin, idx) => {
+          const af = pin.appear_frac ?? (0.15 + idx * 0.16);
+          const alpha = easeOut(invLerp(af, af + 0.16, p));
+          const [px, py] = worldToScreen(llToWorld(pin.lon, pin.lat));
+          return { x: px, y: py, label: pin.label, cls: pin.style || "dark", icon: pin.icon || "none", alpha };
+        });
+        setPins(pins);
+        voxCapPill.textContent = beat.caption_text;
+        voxCapBar.style.opacity = easeOut(invLerp(0.0, 0.12, p));
+      }
+    };
+  </script>
+</body>
+</html>
