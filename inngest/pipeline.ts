@@ -262,10 +262,8 @@ async function executeAssetPipeline(
           },
         };
 
-    // For Vox Maps, prefer the primary deployed endpoint first; otherwise shuffle for load distribution
-    const orderedEndpoints = isVoxMaps
-      ? renderEndpoints
-      : [...renderEndpoints].sort(() => Math.random() - 0.5);
+    // Prefer the primary updated Modal render endpoint first; fall back to secondary endpoints on failure
+    const orderedEndpoints = renderEndpoints;
 
     let lastError: Error | null = null;
     for (let idx = 0; idx < orderedEndpoints.length; idx++) {
@@ -465,17 +463,23 @@ export const generateShort = inngest.createFunction(
     const generateScriptTask = async () => {
       const jobToResume = await step.run('check-resume', async () => {
         const job = explicitJobId ? await db.getJob(explicitJobId) : await db.getIncompleteJob(accountId);
-        if (job && job.script) {
-          return job;
-        }
-        if (job && !job.script && !explicitJobId) {
+        if (job && !explicitJobId) {
           const ageMs = Date.now() - new Date(job.created_at).getTime();
-          if (ageMs > 45 * 60 * 1000) {
-            await db.updateJob(job.id, { status: 'failed', error_message: 'Abandoned before script generation completed (>45m old)' });
-          } else {
+          const maxAgeMs = job.script ? 2 * 60 * 60 * 1000 : 45 * 60 * 1000;
+          if (ageMs > maxAgeMs) {
+            await db.updateJob(job.id, {
+              status: 'failed',
+              error_message: `Abandoned stale incomplete job (>${Math.round(maxAgeMs / 60_000)}m old)`,
+            });
+            return null;
+          }
+          if (!job.script) {
             console.log(`[Pipeline] Reusing active pending job ${job.id} (created ${(ageMs / 1000).toFixed(0)}s ago)`);
             return { id: job.id, reusePending: true };
           }
+        }
+        if (job && job.script) {
+          return job;
         }
         return null;
       });

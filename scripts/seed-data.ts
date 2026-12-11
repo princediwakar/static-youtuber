@@ -3,12 +3,12 @@ export type SeedTopic = {
   research_context: string;
 };
 
-import { ACCOUNT_NICHE } from "../lib/constants.js";
-import { canvasCenter } from "./seeds/canvas-center.js";
-import { canvasArea } from "./seeds/canvas-area.js";
-import { canvasBase } from "./seeds/canvas-base.js";
-import { canvasStation } from "./seeds/canvas-station.js";
-import { clinicPlaybook } from "./seeds/clinic-playbook.js";
+import { ACCOUNT_NICHE } from "../lib/constants";
+import { canvasCenter } from "./seeds/canvas-center";
+import { canvasArea } from "./seeds/canvas-area";
+import { canvasBase } from "./seeds/canvas-base";
+import { canvasStation } from "./seeds/canvas-station";
+import { clinicPlaybook } from "./seeds/clinic-playbook";
 
 export const SEEDS: [string, string, SeedTopic[]][] = [
   [ACCOUNT_NICHE.canvas_center, 'canvas_center', canvasCenter[2]],
