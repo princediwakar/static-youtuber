@@ -22,7 +22,7 @@ import {
   DEFAULT_NICHE_PROFILE,
   NICHES,
   ACCOUNT_NICHE,
-  getModalRenderUrl,
+  getModalRenderUrls,
   getCaptionStyle,
 } from '@/lib/constants';
 import { getAccountCredentials } from '@/lib/accountService';
@@ -200,100 +200,126 @@ async function executeAssetPipeline(
     const job = await db.getJob(jobId);
     if (job?.video_url) return job.video_url;
 
-    const renderEndpoint = getModalRenderUrl();
-    if (!renderEndpoint || renderEndpoint.includes('example-modal-url')) {
+    const renderEndpoints = getModalRenderUrls().filter(
+      (u) => u && !u.includes('example-modal-url')
+    );
+    if (renderEndpoints.length === 0) {
       throw new Error('MODAL_RENDER_URL is not configured');
     }
 
     const isLocalDev = process.env.INNGEST_DEV === '1' || process.env.NODE_ENV === 'development';
-    const controller = new AbortController();
     const timeoutDuration = isLocalDev ? 600_000 : 30_000;
-    const timeout = setTimeout(() => controller.abort(), timeoutDuration);
 
-    try {
-      const baseUrl = process.env.NEXTAUTH_URL
-        || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null)
-        || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null)
-        || 'http://localhost:3000';
-      const callbackUrl = new URL('/api/webhooks/modal', baseUrl);
-      callbackUrl.searchParams.set('accountId', accountId);
-      callbackUrl.searchParams.set('skipPublish', String(skipPublish));
+    const baseUrl = process.env.NEXTAUTH_URL
+      || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null)
+      || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null)
+      || 'http://localhost:3000';
+    const callbackUrl = new URL('/api/webhooks/modal', baseUrl);
+    callbackUrl.searchParams.set('accountId', accountId);
+    callbackUrl.searchParams.set('skipPublish', String(skipPublish));
 
-      const creds = await getAccountCredentials(accountId);
+    const creds = await getAccountCredentials(accountId);
 
-      const requestBody = isVoxMaps
-        ? {
-            jobId,
-            accountId,
-            engine: 'vox-maps',
-            title: script.title,
-            vox_blueprint: script.vox_blueprint,
-            audio_url: audioUrl,
-            shot_audio_urls: shotAudioUrls,
-            callback_url: callbackUrl.toString(),
-            sync: isLocalDev,
-            cloudinary_credentials: {
-              cloud_name: creds.cloudinaryCloudName,
-              api_key: creds.cloudinaryApiKey,
-              api_secret: creds.cloudinaryApiSecret,
-            },
+    const requestBody = isVoxMaps
+      ? {
+          jobId,
+          accountId,
+          engine: 'vox-maps',
+          title: script.title,
+          vox_blueprint: script.vox_blueprint,
+          audio_url: audioUrl,
+          shot_audio_urls: shotAudioUrls,
+          callback_url: callbackUrl.toString(),
+          sync: isLocalDev,
+          cloudinary_credentials: {
+            cloud_name: creds.cloudinaryCloudName,
+            api_key: creds.cloudinaryApiKey,
+            api_secret: creds.cloudinaryApiSecret,
+          },
+        }
+      : {
+          jobId,
+          accountId,
+          content_type: 'shorts',
+          visual_world: script.visual_world,
+          caption_style: getCaptionStyle(script.visual_world),
+          tempo: 1.08,
+          shots: script.shots.map((shot: Shot, i: number) => ({
+            image_url: imageUrls[i],
+            caption_text: shot.caption_text,
+            spoken_text: shot.spoken_text,
+            camera_move: shot.camera_move,
+          })),
+          audio_url: audioUrl,
+          shot_audio_urls: shotAudioUrls,
+          music_url: musicUrl,
+          callback_url: callbackUrl.toString(),
+          sync: isLocalDev,
+          cloudinary_credentials: {
+            cloud_name: creds.cloudinaryCloudName,
+            api_key: creds.cloudinaryApiKey,
+            api_secret: creds.cloudinaryApiSecret,
+          },
+        };
+
+    // For Vox Maps, prefer the primary deployed endpoint first; otherwise shuffle for load distribution
+    const orderedEndpoints = isVoxMaps
+      ? renderEndpoints
+      : [...renderEndpoints].sort(() => Math.random() - 0.5);
+
+    let lastError: Error | null = null;
+    for (let idx = 0; idx < orderedEndpoints.length; idx++) {
+      const renderEndpoint = orderedEndpoints[idx];
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutDuration);
+
+      try {
+        const response = await fetch(renderEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+
+        if (!response.ok) {
+          const errorBody = await response.text().catch(() => '');
+          const msg = `Modal returned HTTP ${response.status}: ${errorBody.slice(0, 200)}`;
+          const isStaleEndpoint = response.status === 400 && errorBody.includes('Missing required fields');
+          if ((isStaleEndpoint || response.status >= 500) && idx < orderedEndpoints.length - 1) {
+            console.warn(`[Pipeline] Render endpoint ${idx + 1}/${orderedEndpoints.length} failed (${msg}), trying next endpoint...`);
+            lastError = new Error(msg);
+            continue;
           }
-        : {
-            jobId,
-            accountId,
-            content_type: 'shorts',
-            visual_world: script.visual_world,
-            caption_style: getCaptionStyle(script.visual_world),
-            tempo: 1.08,
-            shots: script.shots.map((shot: Shot, i: number) => ({
-              image_url: imageUrls[i],
-              caption_text: shot.caption_text,
-              spoken_text: shot.spoken_text,
-              camera_move: shot.camera_move,
-            })),
-            audio_url: audioUrl,
-            shot_audio_urls: shotAudioUrls,
-            music_url: musicUrl,
-            callback_url: callbackUrl.toString(),
-            sync: isLocalDev,
-            cloudinary_credentials: {
-              cloud_name: creds.cloudinaryCloudName,
-              api_key: creds.cloudinaryApiKey,
-              api_secret: creds.cloudinaryApiSecret,
-            },
-          };
+          if (response.status >= 400 && response.status < 500) throw new NonRetriableError(msg);
+          throw new Error(msg);
+        }
 
-      const response = await fetch(renderEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-        signal: controller.signal,
-      });
+        const body = await response.json();
+        if (body.error) throw new NonRetriableError(`Modal render failed: ${body.error}`);
 
-      clearTimeout(timeout);
+        if (body.videoUrl || body.mp4Url) {
+          const url = body.videoUrl || body.mp4Url;
+          console.log(`[Pipeline] Modal returned video immediately: ${url}`);
+          await db.updateJob(jobId, { video_url: url, status: 'assembled' });
+          return url;
+        }
 
-      if (!response.ok) {
-        const errorBody = await response.text().catch(() => '');
-        const msg = `Modal returned HTTP ${response.status}: ${errorBody.slice(0, 200)}`;
-        if (response.status >= 400 && response.status < 500) throw new NonRetriableError(msg);
-        throw new Error(msg);
+        console.log(`[Pipeline] Modal queued ${isVoxMaps ? 'Vox Maps' : 'History Shorts'} render via endpoint ${idx + 1}, awaiting webhook`);
+        return;
+      } catch (e: any) {
+        clearTimeout(timeout);
+        if (e instanceof NonRetriableError) throw e;
+        lastError = e instanceof Error ? e : new Error(String(e));
+        if (idx < orderedEndpoints.length - 1) {
+          console.warn(`[Pipeline] Render endpoint ${idx + 1}/${orderedEndpoints.length} error (${lastError.message}), trying next endpoint...`);
+          continue;
+        }
+        throw lastError;
       }
-
-      const body = await response.json();
-      if (body.error) throw new NonRetriableError(`Modal render failed: ${body.error}`);
-
-      if (body.videoUrl || body.mp4Url) {
-        const url = body.videoUrl || body.mp4Url;
-        console.log(`[Pipeline] Modal returned video immediately: ${url}`);
-        await db.updateJob(jobId, { video_url: url, status: 'assembled' });
-        return url;
-      }
-
-      console.log(`[Pipeline] Modal queued ${isVoxMaps ? 'Vox Maps' : 'History Shorts'} render, awaiting webhook`);
-    } catch (e: any) {
-      clearTimeout(timeout);
-      throw e;
     }
+
+    if (lastError) throw lastError;
   });
 
   if (videoUrl && !skipPublish) {

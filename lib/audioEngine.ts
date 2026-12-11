@@ -37,6 +37,27 @@ export function normalizeVoice(voiceName: string): string {
 // Give it 60 seconds before treating the request as hung.
 const FETCH_TIMEOUT_MS = 60 * 1000;
 
+const REVERSE_VOICE_ALIAS_MAP: Record<string, string> = {
+  'aaron-american-male': 'dee-smith-american-male',
+  'greg-american-conversational-male': 'phil-freeman-american-male',
+  'kylie-hinze-conversational-american-female': 'kylie-hinze-american-female',
+  'mallory-handford-energetic-american-female': 'mallory-handford-american-female',
+  'melissa-harlow-slow-conversational-american-female': 'melissa-harlow-american-female',
+  'sameer-hindi-male': 'dee-smith-american-male',
+  'vikram-hindi-male': 'jon-british-male',
+};
+
+function pickFallbackVoiceFromAvailable(requestedVoice: string, available: string[]): string | null {
+  const mapped = REVERSE_VOICE_ALIAS_MAP[requestedVoice];
+  if (mapped && available.includes(mapped)) return mapped;
+  const firstToken = requestedVoice.split('-')[0];
+  const prefixMatch = available.find(v => v.startsWith(firstToken));
+  if (prefixMatch) return prefixMatch;
+  const isFemale = requestedVoice.includes('female');
+  const genderMatch = available.find(v => (isFemale ? v.includes('female') : v.includes('male')));
+  return genderMatch || available[0] || null;
+}
+
 /**
  * Single attempt: POST to F5-TTS Modal endpoint, return WAV buffer.
  * Each call creates a fresh AbortController so retries get full timeout.
@@ -47,48 +68,63 @@ async function callF5Tts(text: string, voiceName: string): Promise<Buffer> {
     throw new Error('[AudioEngine] Missing F5_TTS_URL environment variable.');
   }
 
-  const normalizedVoice = normalizeVoice(voiceName);
+  let currentVoice = normalizeVoice(voiceName);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  for (let voiceRetry = 0; voiceRetry < 2; voiceRetry++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
-  try {
-    const response = await fetch(f5TtsUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(F5_TTS_API_KEY && { Authorization: `Bearer ${F5_TTS_API_KEY}` }),
-      },
-      body: JSON.stringify({ text, voice: normalizedVoice }),
-      signal: controller.signal,
-    });
+    try {
+      const response = await fetch(f5TtsUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(F5_TTS_API_KEY && { Authorization: `Bearer ${F5_TTS_API_KEY}` }),
+        },
+        body: JSON.stringify({ text, voice: currentVoice }),
+        signal: controller.signal,
+      });
 
-    if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      throw new Error(
-        `F5-TTS endpoint responded ${response.status}: ${body.slice(0, 400)}`
-      );
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        // If this Modal container has a different set of voice profiles, adapt immediately
+        const availMatch = response.status === 400 && body.match(/Available:\s*([^"}\]]+)/i);
+        if (availMatch && voiceRetry === 0) {
+          const available = availMatch[1].split(',').map(s => s.trim()).filter(Boolean);
+          const adapted = pickFallbackVoiceFromAvailable(currentVoice, available);
+          if (adapted && adapted !== currentVoice) {
+            console.warn(`[AudioEngine] Endpoint rejected '${currentVoice}'; adapting to '${adapted}'`);
+            currentVoice = adapted;
+            continue;
+          }
+        }
+        throw new Error(
+          `F5-TTS endpoint responded ${response.status}: ${body.slice(0, 400)}`
+        );
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      if (arrayBuffer.byteLength < 44) {
+        // WAV header is 44 bytes minimum — anything smaller is a corrupt/empty response
+        throw new Error(
+          `F5-TTS returned suspiciously small audio buffer (${arrayBuffer.byteLength} bytes) — synthesis likely failed silently`
+        );
+      }
+
+      return Buffer.from(arrayBuffer);
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error(
+          `F5-TTS request timed out after ${FETCH_TIMEOUT_MS / 1000}s — Modal cold start or synthesis took too long`
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-
-    const arrayBuffer = await response.arrayBuffer();
-    if (arrayBuffer.byteLength < 44) {
-      // WAV header is 44 bytes minimum — anything smaller is a corrupt/empty response
-      throw new Error(
-        `F5-TTS returned suspiciously small audio buffer (${arrayBuffer.byteLength} bytes) — synthesis likely failed silently`
-      );
-    }
-
-    return Buffer.from(arrayBuffer);
-  } catch (err: unknown) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(
-        `F5-TTS request timed out after ${FETCH_TIMEOUT_MS / 1000}s — Modal cold start or synthesis took too long`
-      );
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
   }
+
+  throw new Error('[AudioEngine] Unreachable F5-TTS voice retry state');
 }
 
 export function concatWavs(buffers: Buffer[]): Buffer {

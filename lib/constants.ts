@@ -2,7 +2,7 @@
 import path from 'path';
 import type { ContentEngine, FormatTemplate as TypeFormatTemplate } from './types';
 
-export function getModalUrl(baseEnvVarName: string, fallback: string = ''): string {
+export function getModalUrls(baseEnvVarName: string, fallback: string = ''): string[] {
   const urls: string[] = [];
 
   if (process.env[baseEnvVarName]) {
@@ -14,6 +14,16 @@ export function getModalUrl(baseEnvVarName: string, fallback: string = ''): stri
     urls.push(process.env[`${baseEnvVarName}_${i}`] as string);
     i++;
   }
+
+  if (fallback && !urls.includes(fallback)) {
+    urls.push(fallback);
+  }
+
+  return urls;
+}
+
+export function getModalUrl(baseEnvVarName: string, fallback: string = ''): string {
+  const urls = getModalUrls(baseEnvVarName);
 
   if (urls.length === 0) {
     return fallback;
@@ -131,6 +141,9 @@ export const FORMATS = FORMAT_TEMPLATES; // alias for backward compatibility
 
 export const getModalRenderUrl = () =>
   getModalUrl('MODAL_RENDER_URL', 'https://princediwakar25--slideshow-render-trigger-render.modal.run');
+
+export const getModalRenderUrls = () =>
+  getModalUrls('MODAL_RENDER_URL', 'https://princediwakar25--slideshow-render-trigger-render.modal.run');
 
 export const FFMPEG_CRF = '23';
 export const FFMPEG_PRESET = 'medium';
