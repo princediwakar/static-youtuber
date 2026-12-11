@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 import { v4 as uuidv4 } from 'uuid';
 import { AccountCredentials, SlideshowScript } from './types';
 
-function buildOAuth2Client(creds: AccountCredentials) {
+export function buildOAuth2Client(creds: AccountCredentials) {
   const oauth2 = new google.auth.OAuth2(
     creds.googleClientId,
     creds.googleClientSecret,
