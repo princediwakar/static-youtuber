@@ -36,8 +36,6 @@ image = (
         "curl -L -o /opt/vox_assets/three.min.js 'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'",
         "python3 -c \"import json, urllib.request; url='https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_0_countries.geojson'; data=json.load(urllib.request.urlopen(url, timeout=60)); rnd=lambda c: [round(c[0],2), round(c[1],2)] if isinstance(c[0], (int,float)) else [rnd(x) for x in c]; out=[{'n':f['properties'].get('ADMIN',''),'i':f['properties'].get('ISO_A3',''),'t':f['geometry']['type'],'c':rnd(f['geometry']['coordinates'])} for f in data['features'] if f.get('geometry')]; open('/opt/vox_assets/world_data.js','w').write('window.WORLD_GEO='+json.dumps(out,separators=(',',':'))+';')\"",
     )
-    .add_local_file("templates/vox_dynamic_template.html", "/opt/vox_assets/vox_dynamic_template.html")
-    .add_local_file("modal/vox_engine.py", "/opt/vox_assets/vox_engine.py")
     .run_commands(
         "mkdir -p /usr/share/fonts/truetype/montserrat",
         "curl -L -o /usr/share/fonts/truetype/montserrat/Montserrat-Bold.ttf 'https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-Bold.ttf'",
@@ -56,6 +54,8 @@ image = (
         "fonttools varLib.instancer /tmp/fontbuild/Fraunces.ttf wght=900 opsz=72 SOFT=0 WONK=1 --update-name-table -o /usr/share/fonts/truetype/custom/Fraunces-Black.ttf",
         "fc-cache -f -v",
     )
+    .add_local_file("templates/vox_dynamic_template.html", "/opt/vox_assets/vox_dynamic_template.html")
+    .add_local_file("modal/vox_engine.py", "/opt/vox_assets/vox_engine.py")
 )
 
 app = modal.App("slideshow-render", image=image)
